@@ -199,6 +199,8 @@ fn walk(
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase());
         let format = match ext.as_deref() {
             Some("clap") if os_clap::is_plugin(&p) => Some(Format::Clap),
+            #[cfg(target_os = "android")]
+            Some("so") if p.is_file() => Some(Format::Native),
             #[cfg(not(target_os = "android"))]
             Some("vst3") if p.is_dir() || p.is_file() => Some(Format::Vst3),
             #[cfg(not(target_os = "android"))]
@@ -345,11 +347,16 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     #[cfg(target_os = "android")]
     {
         let _ = scanner;
-        if format != Format::Clap {
-            return Scanned::failed(Status::Unsupported, "Android currently hosts Android ARM64 CLAP plugins only");
+        if !matches!(format, Format::Clap | Format::Native) {
+            return Scanned::failed(Status::Unsupported, "Android supports CLAP and HUPB Native ABI v1 plugins only");
         }
+        let expected = if format == Format::Clap {
+            super::bridge::Compatibility::AndroidArm64Candidate
+        } else {
+            super::bridge::Compatibility::NativeArm64Candidate
+        };
         match super::bridge::inspect(path) {
-            Ok(artifact) if artifact.compatibility == super::bridge::Compatibility::AndroidArm64Candidate => {}
+            Ok(artifact) if artifact.compatibility == expected => {}
             Ok(artifact) => return Scanned::failed(Status::Unsupported, artifact.explanation),
             Err(error) => return Scanned::failed(Status::Error, error.to_string()),
         }
@@ -471,9 +478,10 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             Format::Vst3 => os_vst3::Module::load(path).map(|l| l as Arc<dyn Library>),
             #[cfg(not(target_os = "android"))]
             Format::Vst2 => os_vst2::Module::load(path).map(|l| l as Arc<dyn Library>),
-            Format::Native => Err(format!("{}: not a supported plugin format", path.display())),
             #[cfg(target_os = "android")]
-            _ => Err(format!("{}: only Android ARM64 CLAP plugins are currently supported", path.display())),
+            Format::Native => super::native::NativeLibrary::load(path).map(|l| l as Arc<dyn Library>),
+            #[cfg(target_os = "android")]
+            _ => Err(format!("{}: Android supports ARM64 CLAP and HUPB Native ABI v1 only", path.display())),
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
@@ -515,7 +523,7 @@ pub fn child_main(args: &[String]) -> ! {
             }
         },
         _ => {
-            serde_json::json!({ "ok": false, "error": format!("usage: {ARG} clap|vst3|vst2 <path>") })
+            serde_json::json!({ "ok": false, "error": format!("usage: {ARG} clap|vst3|vst2|native <path>") })
         }
     };
     let mut stdout = std::io::stdout().lock();
