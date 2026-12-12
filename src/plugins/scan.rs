@@ -482,7 +482,8 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             #[cfg(not(target_os = "android"))]
             Format::Vst2 => os_vst2::Module::load(path).map(|l| l as Arc<dyn Library>),
             #[cfg(target_os = "android")]
-            Format::Native => super::native::NativeLibrary::load(path).map(|l| l as Arc<dyn Library>),
+            Format::Native => super::native::NativeLibrary::load(path)
+                .map(|library| library as Arc<dyn Library>),
             #[cfg(not(target_os = "android"))]
             Format::Native => Err(format!("{}: HUPB Native plugins are Android-only", path.display())),
             #[cfg(target_os = "android")]
