@@ -53,7 +53,7 @@ jobs:
       - name: Install Android build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libclang-dev
+          sudo apt-get install -y libclang-dev cmake
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Create temporary CI signing key
@@ -77,6 +77,15 @@ jobs:
           cmake --build "$RUNNER_TEMP/hupb-native" --config Release
           tools/android-dist.sh --release --arm64-only
           tools/android-dist.sh --release --base --arm64-only
+      - name: Upload Android ARM64 CI APKs
+        uses: actions/upload-artifact@v5
+        with:
+          name: honeydew-android-arm64-ci
+          path: |
+            target/honeydew-android-*-arm64.apk
+            target/honeydew-android-*-arm64-base.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Remove temporary signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/honeydew-ci.jks"
