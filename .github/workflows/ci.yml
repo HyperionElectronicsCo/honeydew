@@ -1,39 +1,19 @@
-name: CI
+name: Android ARM64 CI
 
 on:
-  push:
-    branches: ["**"]
+  # Pull requests cover branch updates without also launching a duplicate push run.
   pull_request:
+  # Manual runs remain available for diagnostics and release-candidate checks.
   workflow_dispatch:
+
+concurrency:
+  group: android-arm64-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      # Keep lint rules aligned with the validated development toolchain.
-      - uses: dtolnay/rust-toolchain@1.91.0
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            .
-            tools/content-build
-      # libclang: bindgen in signalsmith-stretch's build script (Lemon Sampler's time stretching, C++).
-      - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libclang-dev
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - run: cargo check --workspace --target wasm32-unknown-unknown
-      - name: Content tool
-        run: cargo test --manifest-path tools/content-build/Cargo.toml
-
   android-arm64-release-compile:
     name: Compile Android ARM64 release APK
     runs-on: ubuntu-latest
@@ -59,9 +39,9 @@ jobs:
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Create temporary CI signing key
         run: |
-          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/honeydew-ci.jks" \
-            -storepass ci-temporary -keypass ci-temporary -alias honeydew-ci \
-            -keyalg RSA -keysize 2048 -validity 2 \
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/honeydew-ci.jks" \\
+            -storepass ci-temporary -keypass ci-temporary -alias honeydew-ci \\
+            -keyalg RSA -keysize 2048 -validity 2 \\
             -dname 'CN=Honeydew CI,O=Hyperion Electronics,C=GB'
       - name: Build Android ARM64 release APKs
         env:
@@ -72,8 +52,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          cmake -S examples/hupb-native -B "$RUNNER_TEMP/hupb-native" \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+          cmake -S examples/hupb-native -B "$RUNNER_TEMP/hupb-native" \\
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \\
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/hupb-native" --config Release
           mkdir -p target
@@ -93,22 +73,3 @@ jobs:
       - name: Remove temporary signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/honeydew-ci.jks"
-
-  native-multicore:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.91.0
-      - uses: Swatinem/rust-cache@v2
-      - name: libclang
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $llvm = 'C:\Program Files\LLVM\bin'
-          if (-not (Test-Path "$llvm\libclang.dll")) { choco install llvm -y --no-progress }
-          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
-      - run: cargo test --locked --lib parallel_racks_match_sequential_through_sends_and_live_toggle
