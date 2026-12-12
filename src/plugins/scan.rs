@@ -201,6 +201,8 @@ fn walk(
             Some("clap") if os_clap::is_plugin(&p) => Some(Format::Clap),
             #[cfg(target_os = "android")]
             Some("so") if p.is_file() => Some(Format::Native),
+            #[cfg(target_os = "android")]
+            Some("vst3") if p.is_dir() || p.is_file() => Some(Format::Vst3),
             #[cfg(not(target_os = "android"))]
             Some("vst3") if p.is_dir() || p.is_file() => Some(Format::Vst3),
             #[cfg(not(target_os = "android"))]
@@ -228,6 +230,8 @@ fn stamp(path: &Path, format: Format) -> (u64, u64) {
         #[cfg(not(target_os = "android"))]
         Format::Vst2 => os_vst2::module_file(path),
         Format::Native => path.to_path_buf(),
+        #[cfg(target_os = "android")]
+        Format::Vst3 => os_vst3::module_file(path),
         #[cfg(target_os = "android")]
         _ => path.to_path_buf(),
     };
@@ -484,6 +488,8 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             #[cfg(target_os = "android")]
             Format::Native => super::native::NativeLibrary::load(path)
                 .map(|library| library as Arc<dyn Library>),
+            #[cfg(target_os = "android")]
+            Format::Vst3 => os_vst3::Module::load(path).map(|library| library as Arc<dyn Library>),
             #[cfg(not(target_os = "android"))]
             Format::Native => Err(format!(
                 "{}: HUPB Native plugins are Android-only",
@@ -491,7 +497,7 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             )),
             #[cfg(target_os = "android")]
             _ => Err(format!(
-                "{}: Android supports ARM64 CLAP and HUPB Native ABI v1 only",
+                "{}: Android supports ARM64 CLAP, Android-built VST3 and HUPB Native ABI v1",
                 path.display()
             )),
         }
