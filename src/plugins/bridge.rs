@@ -155,7 +155,7 @@ pub fn inspect(path: &Path) -> Result<PluginArtifact, std::io::Error> {
 /// HUPB never scans arbitrary shared-storage paths or executes files during discovery.
 pub fn android_plugin_dirs(files_dir: &Path) -> Vec<PathBuf> {
     let root = files_dir.join("plugins");
-    vec![root.join("clap"), root.join("native")]
+    vec![root.join("clap"), root.join("vst3"), root.join("native")]
 }
 
 /// Produce a conservative source-to-Android conversion plan.
