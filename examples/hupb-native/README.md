@@ -14,10 +14,14 @@ cmake -S examples/hupb-native -B build/hupb-native \
 cmake --build build/hupb-native --config Release
 ```
 
-The shared object is `libhupb_sine_instrument.so`. Copy it to Honeydew's app-private
-`files/plugins/native/` directory only after a host build that implements ABI v1 is available.
+The shared object is `libhupb_sine_instrument.so`. Copy it to Honeydew's app-specific
+external-storage directory, `Android/data/dev.daijro.honeydew/files/plugins/native/`,
+or the app-private `files/plugins/native/` directory. The Android app build includes the
+HUPB Native ABI v1 loader and scanner.
 
 This sample demonstrates metadata, lifecycle, a simple oscillator, note events, one normalized
-parameter and opaque state. It is an ABI example, not a claim that the current Honeydew Android
-build can load it yet. It intentionally has no editor or external dependencies beyond Android's
-C math library.
+parameter and opaque state. The Android CI workflow compiles this module and packages it with
+the ARM64 APK artifacts. A successful cross-compile does not replace runtime validation on a
+physical Android device; plugin discovery, audio playback and state round-tripping still need
+to be exercised on-device. It intentionally has no editor or external dependencies beyond
+Android's C math library.
