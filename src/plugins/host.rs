@@ -190,23 +190,14 @@ pub fn rescan_folders(folders: &[String], all: bool) {
     all_folders.extend(folders.iter().map(PathBuf::from));
     #[cfg(target_os = "android")]
     {
-        let mut plugin_folders = Vec::new();
-        if let Some(data) = crate::android::data_dir() {
-            plugin_folders.push(data.join("plugins").join("clap"));
-            plugin_folders.push(data.join("plugins").join("native"));
-            plugin_folders.push(data.join("plugins").join("vst3"));
-        }
-        // External app-specific storage is accessible over USB for installing user-supplied ARM64 modules/bundles.
-        if let Some(data) = crate::android::external_dir() {
-            plugin_folders.push(data.join("plugins").join("clap"));
-            plugin_folders.push(data.join("plugins").join("native"));
-            plugin_folders.push(data.join("plugins").join("vst3"));
-        }
-        for folder in plugin_folders {
-            if let Err(error) = std::fs::create_dir_all(&folder) {
-                eprintln!("plugins: could not prepare {}: {error}", folder.display());
+        // Use the canonical HUPB paths in both app-private and USB-accessible app-specific storage.
+        for data in [crate::android::data_dir(), crate::android::external_dir()].into_iter().flatten() {
+            for folder in super::bridge::android_plugin_dirs(&data) {
+                if let Err(error) = std::fs::create_dir_all(&folder) {
+                    eprintln!("plugins: could not prepare {}: {error}", folder.display());
+                }
+                all_folders.push(folder);
             }
-            all_folders.push(folder);
         }
         // Android scans in-process; spawning the APK's NativeActivity binary is not supported.
         rescan(all_folders, all, PathBuf::new());
