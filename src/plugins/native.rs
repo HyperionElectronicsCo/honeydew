@@ -142,10 +142,10 @@ impl NativeLibrary {
         if required.iter().any(|v| !v) {
             return Err(format!("{}: HUPB plugin omitted a required callback", path.display()));
         }
-        let id = c_string(raw_desc.id, "id")?;
-        let name = c_string(raw_desc.name, "name")?;
-        let vendor = c_string(raw_desc.vendor, "vendor")?;
-        let version = c_string(raw_desc.version, "version")?;
+        let id = unsafe { c_string(raw_desc.id, "id")? };
+        let name = unsafe { c_string(raw_desc.name, "name")? };
+        let vendor = unsafe { c_string(raw_desc.vendor, "vendor")? };
+        let version = unsafe { c_string(raw_desc.version, "version")? };
         let kind = match raw_desc.kind {
             1 => Kind::Instrument,
             2 => Kind::Effect,
