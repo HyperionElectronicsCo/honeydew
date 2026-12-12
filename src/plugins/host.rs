@@ -193,12 +193,12 @@ pub fn rescan_folders(folders: &[String], all: bool) {
         let mut plugin_folders = Vec::new();
         if let Some(data) = crate::android::data_dir() {
             plugin_folders.push(data.join("plugins").join("clap"));
-            plugin_folders.push(data.join("plugins").join("clap"));
             plugin_folders.push(data.join("plugins").join("native"));
             plugin_folders.push(data.join("plugins").join("vst3"));
         }
         // External app-specific storage is accessible over USB for installing user-supplied ARM64 modules/bundles.
         if let Some(data) = crate::android::external_dir() {
+            plugin_folders.push(data.join("plugins").join("clap"));
             plugin_folders.push(data.join("plugins").join("native"));
             plugin_folders.push(data.join("plugins").join("vst3"));
         }
