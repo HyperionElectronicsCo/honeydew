@@ -67,6 +67,7 @@ type LoadState = unsafe extern "C" fn(*mut c_void, *const u8, u32) -> i32;
 type Query = unsafe extern "C" fn(u32, *mut PluginDescriptor, *mut PluginApi) -> i32;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct PluginApi {
     struct_size: u32,
     abi_version: u32,
@@ -87,7 +88,7 @@ pub struct NativeLibrary {
     path: PathBuf,
     // Keep the module mapped for as long as any plugin instance exists.
     module: libloading::Library,
-    query: Query,
+    api: PluginApi,
     descriptors: Vec<Descriptor>,
 }
 
@@ -147,22 +148,11 @@ impl NativeLibrary {
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
             module,
-            query,
+            api: raw_api,
             descriptors: vec![desc],
         }))
     }
 
-    fn api(&self) -> Result<PluginApi, String> {
-        let mut desc: PluginDescriptor = unsafe { std::mem::zeroed() };
-        desc.struct_size = std::mem::size_of::<PluginDescriptor>() as u32;
-        let mut api: PluginApi = unsafe { std::mem::zeroed() };
-        api.struct_size = std::mem::size_of::<PluginApi>() as u32;
-        let ok = unsafe { (self.query)(ABI_VERSION, &mut desc, &mut api) };
-        if ok == 0 || api.abi_version != ABI_VERSION {
-            return Err("HUPB plugin query failed on instance creation".into());
-        }
-        Ok(api)
-    }
 }
 
 unsafe fn c_string(ptr: *const std::ffi::c_char, field: &str) -> Result<String, String> {
@@ -174,20 +164,19 @@ unsafe fn c_string(ptr: *const std::ffi::c_char, field: &str) -> Result<String, 
 impl Library for NativeLibrary {
     fn path(&self) -> &Path { &self.path }
     fn plugins(&self) -> &[Descriptor] {
-        // Descriptors are stored beside kind metadata; expose a stable contiguous view via the cache below.
-        &self.descriptors
+                &self.descriptors
     }
     fn create(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String> {
         let desc = self.descriptors.iter().find(|p| p.id == id)
             .ok_or_else(|| format!("HUPB plugin {id} not found"))?.clone();
-        let api = self.api()?;
+        let api = self.api;
         let create = api.create.ok_or("HUPB create callback missing")?;
         let instance = unsafe { create(48_000, MAX_BLOCK as u32) };
-        if instance.is_null() { return Err(format!("{}: HUPB create failed", item.desc.name)); }
+        if instance.is_null() { return Err(format!("{}: HUPB create failed", desc.name)); }
         let plugin = NativePlugin {
             kind: desc.kind,
             desc,
-            module: self.clone(),
+            _module: self.clone(),
             api,
             instance,
             rate: 48_000,
@@ -196,14 +185,15 @@ impl Library for NativeLibrary {
             scratch_left: vec![0.0; MAX_BLOCK],
             scratch_right: vec![0.0; MAX_BLOCK],
         };
-        Ok(os_host::share(plugin))
+        let module = os_host::guard::module_named(&self.path);
+        Ok(os_host::share(plugin, module))
     }
 }
 
 struct NativePlugin {
     desc: Descriptor,
     kind: Kind,
-    module: Arc<NativeLibrary>,
+    _module: Arc<NativeLibrary>,
     api: PluginApi,
     instance: *mut c_void,
     rate: u32,
@@ -350,8 +340,3 @@ impl Plugin for NativePlugin {
     }
 }
 
-impl Drop for NativeLibrary {
-    fn drop(&mut self) {
-        let _ = &self.module;
-    }
-}
