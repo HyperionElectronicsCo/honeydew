@@ -187,6 +187,29 @@ unsafe fn c_string(ptr: *const std::ffi::c_char, field: &str) -> Result<String, 
         .map_err(|_| format!("HUPB {field} is not UTF-8"))
 }
 
+/// Owns a just-created plugin instance until the host has finished constructing its adapter.
+/// This prevents callback errors during parameter discovery from leaking the native instance.
+struct PendingInstance {
+    instance: *mut c_void,
+    destroy: Destroy,
+}
+
+impl PendingInstance {
+    fn release(mut self) -> *mut c_void {
+        let instance = self.instance;
+        self.instance = std::ptr::null_mut();
+        instance
+    }
+}
+
+impl Drop for PendingInstance {
+    fn drop(&mut self) {
+        if !self.instance.is_null() {
+            unsafe { (self.destroy)(self.instance) };
+        }
+    }
+}
+
 impl Library for NativeLibrary {
     fn path(&self) -> &Path { &self.path }
     fn plugins(&self) -> &[Descriptor] {
@@ -201,6 +224,8 @@ impl Library for NativeLibrary {
         let instance = os_host::guard::call(&module, || unsafe { create(48_000, MAX_BLOCK as u32) })
             .map_err(|code| format!("{}: plugin create crashed ({})", desc.name, os_host::guard::describe(code)))?;
         if instance.is_null() { return Err(format!("{}: HUPB create failed", desc.name)); }
+        let destroy = api.destroy.ok_or("HUPB destroy callback missing")?;
+        let pending_instance = PendingInstance { instance, destroy };
         let mut param_ids = Vec::new();
         if let (Some(count), Some(info)) = (api.parameter_count, api.parameter_info) {
             let count = os_host::guard::call(&module, || unsafe { count(instance) })
@@ -222,7 +247,7 @@ impl Library for NativeLibrary {
             desc,
             _module: self.clone(),
             api,
-            instance,
+            instance: pending_instance.release(),
             active: false,
             param_ids,
             events: Vec::with_capacity(MAX_EVENTS),
@@ -413,13 +438,13 @@ impl Plugin for NativePlugin {
         let mut raw: ParameterInfo = unsafe { std::mem::zeroed() };
         raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
         if unsafe { f(self.instance, index as u32, &mut raw) } == 0 { return None; }
-        let name = unsafe { c_string(raw.name, "parameter name").ok()? };
         if raw.struct_size < std::mem::size_of::<ParameterInfo>() as u32
             || raw.flags & !0x7 != 0
             || !raw.default_value.is_finite()
         {
             return None;
         }
+        let name = unsafe { c_string(raw.name, "parameter name").ok()? };
         let unit = if raw.unit.is_null() {
             String::new()
         } else {
