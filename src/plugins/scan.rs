@@ -10,7 +10,9 @@
 //! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+#[cfg(not(target_os = "android"))]
+use std::io::{BufRead, BufReader};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -34,8 +36,12 @@ const MAX_DEPTH: u32 = 8;
 /// folders yabridge (and its fork vstbridge) put their bridged Windows plugins in, `~/.vst3/yabridge`,
 /// `~/.vst/yabridge` and `~/.clap/yabridge`. Each is searched for every format.
 pub fn default_folders() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "android"))]
     let mut dirs = os_vst3::standard_dirs();
+    #[cfg(target_os = "android")]
+    let mut dirs = Vec::new();
     dirs.extend(os_clap::standard_dirs());
+    #[cfg(not(target_os = "android"))]
     dirs.extend(os_vst2::standard_dirs());
     #[cfg(target_os = "linux")]
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
@@ -194,7 +200,9 @@ fn walk(
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase());
         let format = match ext.as_deref() {
             Some("clap") if os_clap::is_plugin(&p) => Some(Format::Clap),
+            #[cfg(not(target_os = "android"))]
             Some("vst3") if p.is_dir() || p.is_file() => Some(Format::Vst3),
+            #[cfg(not(target_os = "android"))]
             Some(x) if x == os_vst2::EXTENSION && os_vst2::is_plugin(&p) => Some(Format::Vst2),
             _ => None,
         };
@@ -213,10 +221,14 @@ fn walk(
 /// A file's size and modification time: a bundle's module inside it (VST3; CLAP and VST2 on macOS), else the file.
 fn stamp(path: &Path, format: Format) -> (u64, u64) {
     let module = match format {
-        Format::Vst3 => os_vst3::module_file(path),
         Format::Clap => os_clap::module_file(path),
+        #[cfg(not(target_os = "android"))]
+        Format::Vst3 => os_vst3::module_file(path),
+        #[cfg(not(target_os = "android"))]
         Format::Vst2 => os_vst2::module_file(path),
         Format::Native => path.to_path_buf(),
+        #[cfg(target_os = "android")]
+        _ => path.to_path_buf(),
     };
     let file = if module.exists() {
         module
@@ -281,8 +293,12 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
     }
     let next = AtomicUsize::new(0);
     let results = Mutex::new(files);
+    #[cfg(target_os = "android")]
+    let workers = 1;
+    #[cfg(not(target_os = "android"))]
+    let workers = WORKERS;
     std::thread::scope(|sc| {
-        for _ in 0..WORKERS.min(todo.len()) {
+        for _ in 0..workers.min(todo.len()) {
             sc.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);
@@ -327,13 +343,27 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
 /// Scans one file: a plugin this program cannot load (its file tells) is not tried at all; the others are loaded in a
 /// scanner process.
 fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
-    if let Some(why) = (format == Format::Vst2)
-        .then(|| os_vst2::unsupported(path))
-        .flatten()
+    #[cfg(target_os = "android")]
     {
-        return Scanned::failed(Status::Unsupported, why);
+        let _ = scanner;
+        if format != Format::Clap {
+            return Scanned::failed(Status::Unsupported, "Android currently hosts Android ARM64 CLAP plugins only");
+        }
+        return match load_file(path, format) {
+            Ok(lib) => Scanned::ok(lib.plugins().iter().map(Record::of).collect()),
+            Err(error) => Scanned::failed(Status::Error, error),
+        };
     }
-    scan_in_child(scanner, path, format)
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(why) = (format == Format::Vst2)
+            .then(|| os_vst2::unsupported(path))
+            .flatten()
+        {
+            return Scanned::failed(Status::Unsupported, why);
+        }
+        scan_in_child(scanner, path, format)
+    }
 }
 
 /// Scans file `path` in a scanner process, the program `scanner`.
@@ -433,9 +463,13 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
     let load = || -> Result<Arc<dyn Library>, String> {
         match format {
             Format::Clap => os_clap::Library::load(path).map(|l| l as Arc<dyn Library>),
+            #[cfg(not(target_os = "android"))]
             Format::Vst3 => os_vst3::Module::load(path).map(|l| l as Arc<dyn Library>),
+            #[cfg(not(target_os = "android"))]
             Format::Vst2 => os_vst2::Module::load(path).map(|l| l as Arc<dyn Library>),
             Format::Native => Err(format!("{}: not a supported plugin format", path.display())),
+            #[cfg(target_os = "android")]
+            _ => Err(format!("{}: only Android ARM64 CLAP plugins are currently supported", path.display())),
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
