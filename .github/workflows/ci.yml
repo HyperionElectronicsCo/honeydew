@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Keep lint rules aligned with the validated development toolchain.
       - uses: dtolnay/rust-toolchain@1.91.0
         with:
@@ -32,6 +32,50 @@ jobs:
       - run: cargo check --workspace --target wasm32-unknown-unknown
       - name: Content tool
         run: cargo test --manifest-path tools/content-build/Cargo.toml
+
+  android-arm64-release-compile:
+    name: Compile Android ARM64 release APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: 'platform-tools'
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Create temporary CI signing key
+        run: |
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/honeydew-ci.jks" \
+            -storepass ci-temporary -keypass ci-temporary -alias honeydew-ci \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname 'CN=Honeydew CI,O=Hyperion Electronics,C=GB'
+      - name: Build Android ARM64 release APKs
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/honeydew-ci.jks
+          ANDROID_KEYSTORE_PASSWORD: ci-temporary
+          ANDROID_KEY_ALIAS: honeydew-ci
+          ANDROID_KEY_PASSWORD: ci-temporary
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          tools/android-dist.sh --release --arm64-only
+          tools/android-dist.sh --release --base --arm64-only
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/honeydew-ci.jks"
 
   native-multicore:
     strategy:
