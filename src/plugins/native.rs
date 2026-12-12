@@ -441,6 +441,8 @@ impl Plugin for NativePlugin {
         if raw.struct_size < std::mem::size_of::<ParameterInfo>() as u32
             || raw.flags & !0x7 != 0
             || !raw.default_value.is_finite()
+            || !(0.0..=1.0).contains(&raw.default_value)
+            || ((raw.flags & 4 != 0) != (raw.steps > 0))
         {
             return None;
         }
@@ -460,7 +462,7 @@ impl Plugin for NativePlugin {
     fn param_value(&self, id: u32) -> Option<f64> {
         self.api.parameter_get.and_then(|f| {
             let value = unsafe { f(self.instance, id) } as f64;
-            value.is_finite().then_some(value)
+            (value.is_finite() && (0.0..=1.0).contains(&value)).then_some(value)
         })
     }
     fn set_param(&mut self, id: u32, value: f64) -> bool {
