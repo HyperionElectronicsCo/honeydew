@@ -22,7 +22,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.91.0
         with:
-          targets: aarch64-linux-android, armv7-linux-androideabi
+          targets: aarch64-linux-android
 
       - name: Install Java 21
         uses: actions/setup-java@v6.3.0
@@ -67,8 +67,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          tools/android-dist.sh --release
-          tools/android-dist.sh --release --base
+          tools/android-dist.sh --release --arm64-only
+          tools/android-dist.sh --release --base --arm64-only
 
       - name: Remove signing key
         if: always()
@@ -79,7 +79,7 @@ jobs:
         with:
           name: honeydew-android-arm-release
           path: |
-            target/honeydew-android-*-arm.apk
-            target/honeydew-android-*-arm-base.apk
+            target/honeydew-android-*-arm64.apk
+            target/honeydew-android-*-arm64-base.apk
           if-no-files-found: error
           retention-days: 14
