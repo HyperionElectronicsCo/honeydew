@@ -188,6 +188,15 @@ pub use no_scan::*;
 pub fn rescan_folders(folders: &[String], all: bool) {
     let mut all_folders = scan::default_folders();
     all_folders.extend(folders.iter().map(PathBuf::from));
+    #[cfg(target_os = "android")]
+    {
+        if let Some(data) = crate::android::data_dir() {
+            all_folders.push(data.join("plugins").join("clap"));
+        }
+        // Android scans in-process; spawning the APK's NativeActivity binary is not supported.
+        rescan(all_folders, all, PathBuf::new());
+    }
+    #[cfg(not(target_os = "android"))]
     if let Ok(scanner) = std::env::current_exe() {
         rescan(all_folders, all, scanner);
     }
