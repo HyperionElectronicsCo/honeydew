@@ -33,7 +33,7 @@ The host supplies a frame count no greater than the maximum block size passed to
 
 ## Security and reliability
 
-A shared library executes native code during load and query. The ABI is not a sandbox. The first Android implementation must therefore validate the ELF and required exported symbol before loading, keep plugin loading off the real-time audio callback, guard all ABI calls, and fail closed on invalid metadata. In-process native code can still corrupt the host; crash isolation requires a separate process protocol and is not provided by this header.
+A shared library executes native code during load and query. The ABI is not a sandbox. The Android implementation validates ELF architecture and the HUPB query table before offering a native plugin, and performs loading on the plugin-scan worker thread rather than the real-time audio callback. The current Android build does not provide OS-enforced crash containment: native callbacks execute in the app process, and malformed pointers, memory corruption, hangs or fatal signals can still terminate or stall Honeydew. A separate Android process with bounded IPC is required before third-party native plugins can be considered isolated. The HUPB ABI is not a security sandbox.
 
 ## Current implementation status
 
