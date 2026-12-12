@@ -60,11 +60,14 @@ static int32_t plugin_process(void *opaque,
                               const float *input_left, const float *input_right,
                               float *output_left, float *output_right,
                               uint32_t frames, const hupb_note_event *events,
-                              uint32_t event_count) {
+                              uint32_t event_count,
+                              const hupb_parameter_event *parameter_events,
+                              uint32_t parameter_event_count) {
     (void)input_left; (void)input_right;
     instance *p = (instance *)opaque;
     if (!p || !output_left || !output_right) return 0;
     uint32_t event_index = 0;
+    uint32_t parameter_index = 0;
     for (uint32_t frame = 0; frame < frames; ++frame) {
         while (event_index < event_count && events[event_index].frame_offset == frame) {
             const hupb_note_event *e = &events[event_index++];
@@ -74,6 +77,12 @@ static int32_t plugin_process(void *opaque,
                     if (p->voices[i].active && p->voices[i].key == e->key)
                         p->voices[i].active = 0;
             }
+        }
+        while (parameter_index < parameter_event_count &&
+               parameter_events[parameter_index].frame_offset == frame) {
+            const hupb_parameter_event *event = &parameter_events[parameter_index++];
+            if (event->id == 1 && isfinite(event->value))
+                p->gain = fminf(1.0f, fmaxf(0.0f, event->value));
         }
         float sample = 0.0f;
         for (uint32_t i = 0; i < VOICES; ++i) {
