@@ -3,6 +3,7 @@
 //! This module is the format-neutral compatibility and inspection layer. It deliberately does not
 //! attempt to load an arbitrary shared object: a native library is executable code and must first
 //! pass format, ABI and dependency checks. Actual CLAP instantiation remains in os-clap.
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Container/API family advertised by a plugin artifact.
@@ -87,12 +88,11 @@ pub fn detect_format(path: &Path) -> PluginFormat {
 
 /// Read the ELF machine field without loading or executing the candidate library.
 pub fn elf_abi(bytes: &[u8]) -> ElfAbi {
-    if bytes.len() < 20 || &bytes[..4] != b"\x7fELF" {
+    if bytes.len() < 20 || &bytes[..4] != b"\x7fELF" || bytes[4] != 2 {
         return ElfAbi::NotElf;
     }
     let little = match bytes[5] {
         1 => true,
-        2 => false,
         _ => return ElfAbi::NotElf,
     };
     let machine = if little {
@@ -112,7 +112,10 @@ pub fn elf_abi(bytes: &[u8]) -> ElfAbi {
 /// Inspect an artifact's file header and classify it for an Android ARM64 build.
 /// This is a conservative preflight check, not proof that Android's linker can resolve every dependency.
 pub fn inspect(path: &Path) -> Result<PluginArtifact, std::io::Error> {
-    let bytes = std::fs::read(path)?;
+    // Read only the ELF identification and machine fields: plugin binaries can be hundreds of megabytes.
+    let mut bytes = [0u8; 20];
+    let mut file = std::fs::File::open(path)?;
+    file.read_exact(&mut bytes)?;
     let format = detect_format(path);
     let abi = elf_abi(&bytes);
     let (compatibility, explanation) = match (format, abi) {
