@@ -29,7 +29,7 @@ A plugin package must include its shared object and any non-system dependencies 
 
 ## Process contract
 
-The host supplies a frame count no greater than the maximum block size passed to `create` / `activate`. Note events are ordered by frame offset and use MIDI key, velocity and channel ranges. Effects process the supplied input; instruments may ignore input. A non-zero process result indicates success. On failure, the host must silence an instrument or pass the input through an effect and mark the instance failed.
+The host supplies a frame count no greater than the maximum block size passed to `create` / `activate`. Note events are ordered by frame offset and use MIDI key, velocity and channel ranges. Effects process the supplied input; instruments may ignore input. A non-zero process result indicates success. On failure, the host silences an instrument or passes the input through an effect. The optional `is_active` callback reports whether an instrument has voices or a tail that still needs rendering.
 
 ## Security and reliability
 
@@ -37,11 +37,11 @@ A shared library executes native code during load and query. The ABI is not a sa
 
 ## Current implementation status
 
-This commit defines the ABI contract and public header. It does **not** yet provide the Rust loader/adapter, a plugin SDK sample, process isolation, editor support, or device-tested native plugin playback. Do not mark arbitrary `.so` files as supported until those pieces land.
+The Android Rust loader/adapter is now wired into Honeydew's plugin library, scanner and engine-facing instrument/effect interfaces. It validates the HUPB entry point and ABI table, caches parameter IDs, supports lifecycle, stereo processing, notes, parameters and state, and uses the host's module guard interface. Android native code is still in-process and is not sandboxed; plugin crashes or memory corruption can still terminate the app. Plugin editor embedding and physical-device playback validation remain outstanding.
 
 ## SDK example
 
-A minimal Android ARM64 sine-instrument example is in [\`examples/hupb-native\`](../examples/hupb-native/README.md). It exercises the declared metadata, lifecycle, stereo audio, note, parameter and state callbacks. It is a developer example only; Honeydew does not yet load it.
+A minimal Android ARM64 sine-instrument example is in [\`examples/hupb-native\`](../examples/hupb-native/README.md). It exercises the declared metadata, lifecycle, stereo audio, note, parameter and state callbacks. It is a developer example for the Android runtime adapter.
 
 ## VST3 relationship
 
