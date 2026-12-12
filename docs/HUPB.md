@@ -38,3 +38,11 @@ HUPB must report them as unsupported rather than imply compatibility.
 - Native ABI: Android NDK, ARM64
 - Plugin search root: app-private files directory supplied by Android application context
 - Preferred portable plugin format: CLAP
+
+## Native Android ABI
+
+HUPB now has a versioned C ABI v1 contract in `include/hupb_plugin.h`, with the
+normative rules in [HUPB_NATIVE_ABI.md](HUPB_NATIVE_ABI.md). It defines plugin discovery,
+instrument/effect metadata, stereo float processing, note events, normalized parameters,
+lifecycle and opaque state. The header is a developer contract only at this stage:
+the Android Rust loader/adapter and physical-device playback validation are still outstanding.
