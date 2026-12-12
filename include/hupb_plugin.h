@@ -97,6 +97,9 @@ typedef struct hupb_plugin_api {
        load_state returns non-zero on success. */
     uint32_t (*save_state)(void *instance, uint8_t *dst, uint32_t capacity);
     int32_t (*load_state)(void *instance, const uint8_t *src, uint32_t size);
+
+    /* Optional: non-zero while an instrument has voices/tail to render. */
+    int32_t (*is_active)(void *instance);
 } hupb_plugin_api;
 
 /* Return non-zero only when host_abi is supported. Fill descriptor and api completely.
