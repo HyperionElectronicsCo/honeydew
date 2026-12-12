@@ -310,7 +310,9 @@ impl Instrument for NativePlugin {
         }
     }
     fn active(&self) -> bool {
-        self.active && self.api.is_active.is_some_and(|f| unsafe { f(self.instance) != 0 })
+        self.active && self.api.is_active.map_or(true, |f| unsafe {
+            f(self.instance) != 0
+        })
     }
     fn reset(&mut self) {
         self.events.clear();
