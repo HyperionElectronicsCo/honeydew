@@ -1,9 +1,8 @@
-//! Plugins: Lemon Studio's own, built into the app on every platform ([`builtin`]), and third-party CLAP plugins on
-//! Android ARM64, plus CLAP/VST3/VST2 on desktop. All formats use Lemon Studio's shared plugin engine.
+//! Plugins: Lemon Studio's own, built into the app on every platform ([`builtin`]), and third-party CLAP, VST3 and
+//! HUPB Native plugins on Android ARM64, plus CLAP/VST3/VST2 on desktop. All formats use Lemon Studio's shared engine.
 //!
-//! Android scans CLAP files in the app-private `files/plugins/clap` directory in-process (Android does not launch the
-//! desktop scanner executable). Desktop scanning remains isolated in a child process. Android plugin editors are not
-//! yet supported; plugin audio processing, parameters and state use the shared CLAP host.
+//! Android scans CLAP, Android-built VST3 bundles (`Contents/aarch64-android/`), and HUPB Native modules in-process.
+//! The VST3 host core is headless on Android: parameters use Honeydew rack controls; native editor windows are not attached.
 //!
 //! The web and iOS retain third-party plugin settings without hosting them.
 //!
@@ -64,7 +63,7 @@ pub struct Available {
     pub uid: String,
     pub name: String,
     pub vendor: String,
-    /// "CLAP", "VST3" or "VST2".
+    /// "CLAP", "VST3", "VST2" or "Native".
     pub format: &'static str,
     pub kind: PluginKind,
 }
