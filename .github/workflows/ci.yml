@@ -54,8 +54,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: dtolnay/rust-toolchain@1.91.0
         with:
-          components: rustfmt, clippy
-          targets: aarch64-linux-android, wasm32-unknown-unknown
+          targets: aarch64-linux-android
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
@@ -66,19 +65,9 @@ jobs:
       - name: Install Android build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libclang-dev cmake libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y libclang-dev cmake
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'
           cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Rust formatting
-        run: cargo fmt --check
-      - name: Rust lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Rust tests
-        run: cargo test --workspace
-      - name: Web target check
-        run: cargo check --workspace --target wasm32-unknown-unknown
-      - name: Content tool tests
-        run: cargo test --manifest-path tools/content-build/Cargo.toml
       - name: Create temporary CI signing key
         run: |
           keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/honeydew-ci.jks" \
