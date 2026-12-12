@@ -190,17 +190,20 @@ pub fn rescan_folders(folders: &[String], all: bool) {
     all_folders.extend(folders.iter().map(PathBuf::from));
     #[cfg(target_os = "android")]
     {
+        let mut plugin_folders = Vec::new();
         if let Some(data) = crate::android::data_dir() {
-            let plugin_folders = [
-                data.join("plugins").join("clap"),
-                data.join("plugins").join("native"),
-            ];
-            for folder in plugin_folders {
-                if let Err(error) = std::fs::create_dir_all(&folder) {
-                    eprintln!("plugins: could not prepare {}: {error}", folder.display());
-                }
-                all_folders.push(folder);
+            plugin_folders.push(data.join("plugins").join("clap"));
+            plugin_folders.push(data.join("plugins").join("native"));
+        }
+        // External app-specific storage is accessible over USB for installing user-supplied native modules.
+        if let Some(data) = crate::android::external_dir() {
+            plugin_folders.push(data.join("plugins").join("native"));
+        }
+        for folder in plugin_folders {
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                eprintln!("plugins: could not prepare {}: {error}", folder.display());
             }
+            all_folders.push(folder);
         }
         // Android scans in-process; spawning the APK's NativeActivity binary is not supported.
         rescan(all_folders, all, PathBuf::new());
