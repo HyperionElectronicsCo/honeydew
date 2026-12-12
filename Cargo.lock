@@ -1976,6 +1976,7 @@ dependencies = [
  "lemon-transient-processor",
  "lemon-vocoder",
  "libc",
+ "libloading 0.8.9",
  "midir",
  "miniz_oxide 0.9.1",
  "objc2 0.5.3",
