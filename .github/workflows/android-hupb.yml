@@ -1,0 +1,53 @@
+
+name: Honeydew HUPB Android ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout HUPB branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/hupb-android-plugin-bridge
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build ARM64 APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          tools/android-dist.sh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: honeydew-hupb-android-arm64
+          path: target/honeydew-android-*-arm-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
