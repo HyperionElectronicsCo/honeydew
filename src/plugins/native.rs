@@ -115,7 +115,12 @@ impl NativeLibrary {
             || raw_api.struct_size < std::mem::size_of::<PluginApi>() as u32 {
             return Err(format!("{}: HUPB structures are smaller than ABI v1", path.display()));
         }
-        if raw_desc.flags != 0 || raw_desc.output_channels != 2 {
+        let channels_ok = match raw_desc.kind {
+            1 => raw_desc.input_channels == 0 && raw_desc.output_channels == 2,
+            2 => raw_desc.input_channels == 2 && raw_desc.output_channels == 2,
+            _ => false,
+        };
+        if raw_desc.flags != 0 || !channels_ok {
             return Err(format!("{}: unsupported HUPB v1 channel layout or flags", path.display()));
         }
         let required = [
@@ -173,14 +178,26 @@ impl Library for NativeLibrary {
         let create = api.create.ok_or("HUPB create callback missing")?;
         let instance = unsafe { create(48_000, MAX_BLOCK as u32) };
         if instance.is_null() { return Err(format!("{}: HUPB create failed", desc.name)); }
+        let mut param_ids = Vec::new();
+        if let (Some(count), Some(info)) = (api.parameter_count, api.parameter_info) {
+            let count = unsafe { count(instance) }.min(4096);
+            param_ids.reserve(count as usize);
+            for index in 0..count {
+                let mut raw: ParameterInfo = unsafe { std::mem::zeroed() };
+                raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
+                if unsafe { info(instance, index, &mut raw) } != 0 {
+                    param_ids.push(raw.id);
+                }
+            }
+        }
         let plugin = NativePlugin {
-            kind: desc.kind,
             desc,
             _module: self.clone(),
             api,
             instance,
             rate: 48_000,
             active: false,
+            param_ids,
             events: Vec::with_capacity(MAX_EVENTS),
             scratch_left: vec![0.0; MAX_BLOCK],
             scratch_right: vec![0.0; MAX_BLOCK],
@@ -192,12 +209,12 @@ impl Library for NativeLibrary {
 
 struct NativePlugin {
     desc: Descriptor,
-    kind: Kind,
     _module: Arc<NativeLibrary>,
     api: PluginApi,
     instance: *mut c_void,
     rate: u32,
     active: bool,
+    param_ids: Vec<u32>,
     events: Vec<NoteEvent>,
     scratch_left: Vec<f32>,
     scratch_right: Vec<f32>,
@@ -257,10 +274,8 @@ impl Instrument for NativePlugin {
     fn active(&self) -> bool { self.active }
     fn reset(&mut self) { self.events.clear(); }
     fn param(&mut self, _offset: u32, index: u32, value: f64) {
-        if let Some(count) = self.api.parameter_count {
-            if index < unsafe { count(self.instance) } {
-                if let Some(info) = self.param_info(index as usize) { self.set_value(info.id, value); }
-            }
+        if let Some(&id) = self.param_ids.get(index as usize) {
+            self.set_value(id, value);
         }
     }
 }
