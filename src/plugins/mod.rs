@@ -9,6 +9,7 @@
 //! `~/.vst/yabridge` and `~/.vst3/yabridge`, which the default search folders include ([`scan::default_folders`]), so
 //! they load like any Linux plugin.
 
+pub mod bridge;
 pub mod builtin;
 mod engine;
 pub(crate) use engine::{begin_callback, lock_stats};
