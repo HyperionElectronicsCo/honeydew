@@ -159,7 +159,7 @@ pub fn start(ctx: &eframe::egui::Context, cache: Option<String>, folders: &[Stri
     rescan_folders(folders, false);
 }
 
-/// The web and Android scan nothing: only the built-in plugins are there.
+/// The web build scans nothing: only the built-in plugins are there.
 #[cfg(not(plugin_host))]
 mod no_scan {
     pub fn rescan_folders(_: &[String], _: bool) {}
@@ -192,6 +192,7 @@ pub fn rescan_folders(folders: &[String], all: bool) {
     {
         let mut plugin_folders = Vec::new();
         if let Some(data) = crate::android::data_dir() {
+            plugin_folders.push(data.join("plugins").join("clap"));
             plugin_folders.push(data.join("plugins").join("clap"));
             plugin_folders.push(data.join("plugins").join("native"));
             plugin_folders.push(data.join("plugins").join("vst3"));
