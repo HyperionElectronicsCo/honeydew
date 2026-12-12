@@ -64,6 +64,7 @@ type ParameterGet = unsafe extern "C" fn(*mut c_void, u32) -> f32;
 type ParameterSet = unsafe extern "C" fn(*mut c_void, u32, f32) -> i32;
 type SaveState = unsafe extern "C" fn(*mut c_void, *mut u8, u32) -> u32;
 type LoadState = unsafe extern "C" fn(*mut c_void, *const u8, u32) -> i32;
+type IsActive = unsafe extern "C" fn(*mut c_void) -> i32;
 type Query = unsafe extern "C" fn(u32, *mut PluginDescriptor, *mut PluginApi) -> i32;
 
 #[repr(C)]
@@ -82,12 +83,13 @@ struct PluginApi {
     parameter_set: Option<ParameterSet>,
     save_state: Option<SaveState>,
     load_state: Option<LoadState>,
+    is_active: Option<IsActive>,
 }
 
 pub struct NativeLibrary {
     path: PathBuf,
     // Keep the module mapped for as long as any plugin instance exists.
-    module: libloading::Library,
+    _module: libloading::Library,
     api: PluginApi,
     descriptors: Vec<Descriptor>,
 }
@@ -152,7 +154,7 @@ impl NativeLibrary {
         };
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
-            module,
+            _module: module,
             api: raw_api,
             descriptors: vec![desc],
         }))
@@ -176,16 +178,21 @@ impl Library for NativeLibrary {
             .ok_or_else(|| format!("HUPB plugin {id} not found"))?.clone();
         let api = self.api;
         let create = api.create.ok_or("HUPB create callback missing")?;
-        let instance = unsafe { create(48_000, MAX_BLOCK as u32) };
+        let module = os_host::guard::module_named(&self.path);
+        let instance = os_host::guard::call(&module, || unsafe { create(48_000, MAX_BLOCK as u32) })
+            .map_err(|code| format!("{}: plugin create crashed ({})", desc.name, os_host::guard::describe(code)))?;
         if instance.is_null() { return Err(format!("{}: HUPB create failed", desc.name)); }
         let mut param_ids = Vec::new();
         if let (Some(count), Some(info)) = (api.parameter_count, api.parameter_info) {
-            let count = unsafe { count(instance) }.min(4096);
+            let count = os_host::guard::call(&module, || unsafe { count(instance) })
+                .map_err(|code| format!("{}: parameter enumeration crashed ({})", desc.name, os_host::guard::describe(code)))?.min(4096);
             param_ids.reserve(count as usize);
             for index in 0..count {
                 let mut raw: ParameterInfo = unsafe { std::mem::zeroed() };
                 raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
-                if unsafe { info(instance, index, &mut raw) } != 0 {
+                let info_ok = os_host::guard::call(&module, || unsafe { info(instance, index, &mut raw) })
+                    .map_err(|code| format!("{}: parameter metadata crashed ({})", desc.name, os_host::guard::describe(code)))?;
+                if info_ok != 0 {
                     param_ids.push(raw.id);
                 }
             }
@@ -195,14 +202,12 @@ impl Library for NativeLibrary {
             _module: self.clone(),
             api,
             instance,
-            rate: 48_000,
             active: false,
             param_ids,
             events: Vec::with_capacity(MAX_EVENTS),
             scratch_left: vec![0.0; MAX_BLOCK],
             scratch_right: vec![0.0; MAX_BLOCK],
         };
-        let module = os_host::guard::module_named(&self.path);
         Ok(os_host::share(plugin, module))
     }
 }
@@ -212,7 +217,6 @@ struct NativePlugin {
     _module: Arc<NativeLibrary>,
     api: PluginApi,
     instance: *mut c_void,
-    rate: u32,
     active: bool,
     param_ids: Vec<u32>,
     events: Vec<NoteEvent>,
@@ -271,7 +275,9 @@ impl Instrument for NativePlugin {
             self.events.clear();
         }
     }
-    fn active(&self) -> bool { self.active }
+    fn active(&self) -> bool {
+        self.active && self.api.is_active.is_some_and(|f| unsafe { f(self.instance) != 0 })
+    }
     fn reset(&mut self) { self.events.clear(); }
     fn param(&mut self, _offset: u32, index: u32, value: f64) {
         if let Some(&id) = self.param_ids.get(index as usize) {
@@ -306,7 +312,7 @@ impl Plugin for NativePlugin {
         }
         let Some(activate) = self.api.activate else { return false };
         let ok = unsafe { activate(self.instance, rate, MAX_BLOCK as u32) } != 0;
-        if ok { self.rate = rate; self.active = true; }
+        if ok { self.active = true; }
         ok
     }
     fn idle(&mut self) {}
