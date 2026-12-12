@@ -192,6 +192,7 @@ pub fn rescan_folders(folders: &[String], all: bool) {
     {
         if let Some(data) = crate::android::data_dir() {
             all_folders.push(data.join("plugins").join("clap"));
+            all_folders.push(data.join("plugins").join("native"));
         }
         // Android scans in-process; spawning the APK's NativeActivity binary is not supported.
         rescan(all_folders, all, PathBuf::new());
