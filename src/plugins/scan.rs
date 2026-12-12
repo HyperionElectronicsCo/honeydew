@@ -345,27 +345,57 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
     }
 }
 
+/// Checks the actual Android VST3 bundle module before loading it. The bundle directory itself is not ELF.
+#[cfg(target_os = "android")]
+fn inspect_android_vst3(path: &Path) -> Result<(), String> {
+    use std::io::Read as _;
+
+    let module = os_vst3::module_file(path);
+    let mut header = [0u8; 20];
+    std::fs::File::open(&module)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|error| format!(
+            "{}: cannot read Android VST3 module {}: {error}",
+            path.display(),
+            module.display()
+        ))?;
+    match super::bridge::elf_abi(&header) {
+        super::bridge::ElfAbi::Arm64 => Ok(()),
+        abi => Err(format!(
+            "{}: Android VST3 module must be an ELF64 AArch64 shared library (found {abi:?})",
+            module.display()
+        )),
+    }
+}
+
 /// Scans one file: a plugin this program cannot load (its file tells) is not tried at all; the others are loaded in a
 /// scanner process.
 fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     #[cfg(target_os = "android")]
     {
         let _ = scanner;
-        if !matches!(format, Format::Clap | Format::Native) {
-            return Scanned::failed(
+        let preflight = match format {
+            Format::Clap | Format::Native => {
+                let expected = if format == Format::Clap {
+                    super::bridge::Compatibility::AndroidArm64Candidate
+                } else {
+                    super::bridge::Compatibility::NativeArm64Candidate
+                };
+                match super::bridge::inspect(path) {
+                    Ok(artifact) if artifact.compatibility == expected => Ok(()),
+                    Ok(artifact) => Err((Status::Unsupported, artifact.explanation)),
+                    Err(error) => Err((Status::Error, error.to_string())),
+                }
+            }
+            Format::Vst3 => inspect_android_vst3(path)
+                .map_err(|error| (Status::Unsupported, error)),
+            Format::Vst2 => Err((
                 Status::Unsupported,
-                "Android supports CLAP and HUPB Native ABI v1 plugins only",
-            );
-        }
-        let expected = if format == Format::Clap {
-            super::bridge::Compatibility::AndroidArm64Candidate
-        } else {
-            super::bridge::Compatibility::NativeArm64Candidate
+                "Android does not support VST2 plugins; rebuild from source for CLAP, Android VST3 or HUPB Native".into(),
+            )),
         };
-        match super::bridge::inspect(path) {
-            Ok(artifact) if artifact.compatibility == expected => {}
-            Ok(artifact) => return Scanned::failed(Status::Unsupported, artifact.explanation),
-            Err(error) => return Scanned::failed(Status::Error, error.to_string()),
+        if let Err((status, error)) = preflight {
+            return Scanned::failed(status, error);
         }
         return match load_file(path, format) {
             Ok(lib) => Scanned::ok(lib.plugins().iter().map(Record::of).collect()),
