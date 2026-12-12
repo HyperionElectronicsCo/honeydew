@@ -254,7 +254,11 @@ impl NativePlugin {
     }
     fn process_block(&mut self, input_l: *const f32, input_r: *const f32,
                      output_l: *mut f32, output_r: *mut f32, frames: usize) -> bool {
-        if !self.active || frames > MAX_BLOCK { return false; }
+        if !self.active || frames > MAX_BLOCK {
+            self.events.clear();
+            self.parameter_events.clear();
+            return false;
+        }
         let Some(process) = self.api.process else { return false };
         let events = if self.events.is_empty() { std::ptr::null() } else { self.events.as_ptr() };
         let parameter_events = if self.parameter_events.is_empty() {
@@ -291,6 +295,7 @@ impl Instrument for NativePlugin {
             left[..frames].fill(0.0);
             right[..frames].fill(0.0);
             self.events.clear();
+            self.parameter_events.clear();
         }
     }
     fn active(&self) -> bool {
@@ -316,7 +321,11 @@ impl Instrument for NativePlugin {
 impl HostedEffect for NativePlugin {
     fn process_fx(&mut self, _rate: u32, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
-        if frames > MAX_BLOCK { return; }
+        if frames > MAX_BLOCK {
+            self.events.clear();
+            self.parameter_events.clear();
+            return;
+        }
         self.scratch_left[..frames].copy_from_slice(&left[..frames]);
         self.scratch_right[..frames].copy_from_slice(&right[..frames]);
         let ok = self.process_block(self.scratch_left.as_ptr(), self.scratch_right.as_ptr(),
