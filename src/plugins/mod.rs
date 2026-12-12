@@ -12,6 +12,8 @@
 //! they load like any Linux plugin.
 
 pub mod bridge;
+#[cfg(target_os = "android")]
+mod native;
 pub mod builtin;
 mod engine;
 pub(crate) use engine::{begin_callback, lock_stats};
