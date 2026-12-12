@@ -45,4 +45,4 @@ HUPB now has a versioned C ABI v1 contract in `include/hupb_plugin.h`, with the
 normative rules in [HUPB_NATIVE_ABI.md](HUPB_NATIVE_ABI.md). It defines plugin discovery,
 instrument/effect metadata, stereo float processing, note events, normalized parameters,
 lifecycle and opaque state. The header is a developer contract only at this stage:
-the Android Rust loader/adapter and physical-device playback validation are still outstanding.
+the Android Rust loader/adapter is implemented; device playback validation and process isolation remain outstanding.
