@@ -9,7 +9,7 @@ The matching public header is [`include/hupb_plugin.h`](../include/hupb_plugin.h
 - Binary: an ELF shared object built with the Android NDK.
 - Entry point: exported C symbol `hupb_plugin_query`.
 - Host ABI version: `1`.
-- Install location: app-private `files/plugins/native/`.
+- Install location: `Android/data/dev.daijro.honeydew/files/plugins/native/` (app-specific external storage, accessible over USB on supported file managers); Honeydew also scans its internal app-private `files/plugins/native/` folder.
 - A filename suffix or ELF machine field alone never establishes plugin compatibility.
 
 A plugin package must include its shared object and any non-system dependencies in a package layout that the host can validate. HUPB must reject desktop ELF files, wrong architectures, missing entry points, incompatible ABI versions, malformed structure sizes and missing required callbacks before offering the plugin.
@@ -37,7 +37,7 @@ A shared library executes native code during load and query. The ABI is not a sa
 
 ## Current implementation status
 
-The Android Rust loader/adapter is now wired into Honeydew's plugin library, scanner and engine-facing instrument/effect interfaces. It validates the HUPB entry point and ABI table, caches parameter IDs, supports lifecycle, stereo processing, notes, parameters and state, and uses the host's module guard interface. Android native code is still in-process and is not sandboxed; plugin crashes or memory corruption can still terminate the app. Plugin editor embedding and physical-device playback validation remain outstanding.
+The Android Rust loader/adapter is wired into Honeydew's plugin library, scanner and engine-facing instrument/effect interfaces. Honeydew creates and scans its USB-accessible app-specific external plugin folder so users can copy ARM64 `.so` modules over USB without root. It validates the HUPB entry point and ABI table, caches parameter IDs, supports lifecycle, stereo processing, notes, parameters and state, and uses the host's module guard interface. Android native code is still in-process and is not sandboxed; plugin crashes or memory corruption can still terminate the app. Plugin editor embedding and physical-device playback validation remain outstanding.
 
 ## SDK example
 
