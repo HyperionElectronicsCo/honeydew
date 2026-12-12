@@ -9,7 +9,7 @@ inspection, format hosting, native ABI adaptation and source-based rebuilding.
 - ELF machine inspection detects AArch64, ARM32, x86_64 and x86 without loading executable code.
 - Android private plugin directories are derived from the app's private files directory:
   `plugins/clap`, `plugins/vst3` and `plugins/native`.
-- A conservative source conversion planner emits the Android NDK build/validation steps.
+- Android scanning preflights CLAP and HUPB Native ELF files, and inspects the actual module inside Android VST3 bundles for an ELF64 AArch64 header before loading.\n- A conservative source conversion planner emits the Android NDK build/validation steps.
 - The module does not execute untrusted plugin binaries during inspection.
 
 ## Runtime contract and safety boundary
