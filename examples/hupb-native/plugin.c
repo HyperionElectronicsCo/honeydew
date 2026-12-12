@@ -149,6 +149,8 @@ HUPB_EXPORT int32_t hupb_plugin_query(uint32_t host_abi,
     if (host_abi != HUPB_ABI_VERSION || !descriptor || !api) return 0;
     if (descriptor->struct_size < sizeof(*descriptor) || api->struct_size < sizeof(*api)) return 0;
 
+    descriptor->struct_size = (uint32_t)sizeof(*descriptor);
+    api->struct_size = (uint32_t)sizeof(*api);
     descriptor->abi_version = HUPB_ABI_VERSION;
     descriptor->id = "org.hyperionelectronics.hupb.sine";
     descriptor->name = "HUPB Sine Instrument";
