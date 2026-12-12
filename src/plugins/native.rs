@@ -4,7 +4,7 @@
 //! from the app-private native plugin directory after ELF and ABI preflight.
 #![cfg(target_os = "android")]
 
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ const ABI_VERSION: u32 = 1;
 const MAX_BLOCK: usize = 8192;
 const MAX_EVENTS: usize = 512;
 const MAX_STATE: u32 = 16 * 1024 * 1024;
+const MAX_STRING_BYTES: usize = 4096;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -172,9 +173,18 @@ impl NativeLibrary {
 }
 
 unsafe fn c_string(ptr: *const std::ffi::c_char, field: &str) -> Result<String, String> {
-    if ptr.is_null() { return Err(format!("HUPB descriptor has a null {field}")); }
-    let value = unsafe { CStr::from_ptr(ptr) };
-    value.to_str().map(str::to_owned).map_err(|_| format!("HUPB {field} is not UTF-8"))
+    if ptr.is_null() {
+        return Err(format!("HUPB descriptor has a null {field}"));
+    }
+    // Bound metadata reads: a missing terminator must not trigger an unbounded CStr scan.
+    let len = unsafe { libc::strnlen(ptr, MAX_STRING_BYTES) };
+    if len == MAX_STRING_BYTES {
+        return Err(format!("HUPB {field} exceeds {MAX_STRING_BYTES} bytes or is not terminated"));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+    std::str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| format!("HUPB {field} is not UTF-8"))
 }
 
 impl Library for NativeLibrary {
@@ -201,7 +211,11 @@ impl Library for NativeLibrary {
                 raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
                 let info_ok = os_host::guard::call(&module, || unsafe { info(instance, index, &mut raw) })
                     .map_err(|code| format!("{}: parameter metadata crashed ({})", desc.name, os_host::guard::describe(code)))?;
-                param_ids.push(if info_ok != 0 { Some(raw.id) } else { None });
+                let valid = info_ok != 0
+                    && raw.struct_size >= std::mem::size_of::<ParameterInfo>() as u32
+                    && raw.flags & !0x7 == 0
+                    && raw.default_value.is_finite();
+                param_ids.push(valid.then_some(raw.id));
             }
         }
         let plugin = NativePlugin {
@@ -400,7 +414,17 @@ impl Plugin for NativePlugin {
         raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
         if unsafe { f(self.instance, index as u32, &mut raw) } == 0 { return None; }
         let name = unsafe { c_string(raw.name, "parameter name").ok()? };
-        let unit = if raw.unit.is_null() { String::new() } else { unsafe { CStr::from_ptr(raw.unit).to_string_lossy().into_owned() } };
+        if raw.struct_size < std::mem::size_of::<ParameterInfo>() as u32
+            || raw.flags & !0x7 != 0
+            || !raw.default_value.is_finite()
+        {
+            return None;
+        }
+        let unit = if raw.unit.is_null() {
+            String::new()
+        } else {
+            unsafe { c_string(raw.unit, "parameter unit").ok()? }
+        };
         Some(ParamInfo {
             id: raw.id, name, unit, group: String::new(), min: 0.0, max: 1.0,
             default: f64::from(raw.default_value.clamp(0.0, 1.0)), steps: raw.steps,
