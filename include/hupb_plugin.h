@@ -43,6 +43,12 @@ typedef struct hupb_note_event {
     uint8_t type;     /* 1 = note-on, 0 = note-off */
 } hupb_note_event;
 
+typedef struct hupb_parameter_event {
+    uint32_t frame_offset;
+    uint32_t id;
+    float value; /* normalized 0..1 */
+} hupb_parameter_event;
+
 typedef struct hupb_parameter_info {
     uint32_t struct_size;
     uint32_t id;
@@ -85,7 +91,9 @@ typedef struct hupb_plugin_api {
                        float *output_right,
                        uint32_t frames,
                        const hupb_note_event *events,
-                       uint32_t event_count);
+                       uint32_t event_count,
+                       const hupb_parameter_event *parameter_events,
+                       uint32_t parameter_event_count);
 
     /* Parameter values are normalized to 0..1. */
     uint32_t (*parameter_count)(void *instance);
