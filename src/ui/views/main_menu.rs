@@ -526,7 +526,8 @@ fn plugin_folders(
         PluginAction::Rescan => true,
         PluginAction::Forgot => false,
         PluginAction::AddFolder => {
-            #[cfg(plugin_host)]
+            // Android uses its native document picker; rfd is desktop-only.
+            #[cfg(all(plugin_host, not(target_os = "android")))]
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 let dir = dir.display().to_string();
                 if !settings.plugin_folders.contains(&dir) {
