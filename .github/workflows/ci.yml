@@ -14,6 +14,37 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  quality:
+    name: Formatting, lint and host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/content-build
+      # libclang is required by bindgen in signalsmith-stretch; the native audio backends
+      # also need their development headers for the host test build.
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev cmake
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+      - name: Check WebAssembly target
+        run: cargo check --workspace --target wasm32-unknown-unknown --locked
+      - name: Test content tool
+        run: cargo test --manifest-path tools/content-build/Cargo.toml --locked
+
   android-arm64-release-compile:
     name: Compile Android ARM64 release APK
     runs-on: ubuntu-latest
