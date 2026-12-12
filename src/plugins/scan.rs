@@ -368,8 +368,8 @@ fn inspect_android_vst3(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Scans one file: a plugin this program cannot load (its file tells) is not tried at all; the others are loaded in a
-/// scanner process.
+/// Scans one file after format/architecture preflight. Desktop builds load in a child scanner process; Android
+/// currently scans and loads on an in-app worker thread without process isolation.
 fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     #[cfg(target_os = "android")]
     {
