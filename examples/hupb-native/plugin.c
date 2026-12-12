@@ -125,6 +125,14 @@ static uint32_t plugin_save_state(void *opaque, uint8_t *dst, uint32_t capacity)
     return (uint32_t)sizeof(float);
 }
 
+static int32_t plugin_is_active(void *opaque) {
+    instance *p = (instance *)opaque;
+    if (!p) return 0;
+    for (uint32_t i = 0; i < VOICES; ++i)
+        if (p->voices[i].active) return 1;
+    return 0;
+}
+
 static int32_t plugin_load_state(void *opaque, const uint8_t *src, uint32_t size) {
     instance *p = (instance *)opaque;
     if (!p || !src || size != sizeof(float)) return 0;
@@ -163,5 +171,6 @@ HUPB_EXPORT int32_t hupb_plugin_query(uint32_t host_abi,
     api->parameter_set = plugin_parameter_set;
     api->save_state = plugin_save_state;
     api->load_state = plugin_load_state;
+    api->is_active = plugin_is_active;
     return 1;
 }
