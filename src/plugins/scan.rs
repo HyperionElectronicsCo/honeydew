@@ -348,7 +348,10 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     {
         let _ = scanner;
         if !matches!(format, Format::Clap | Format::Native) {
-            return Scanned::failed(Status::Unsupported, "Android supports CLAP and HUPB Native ABI v1 plugins only");
+            return Scanned::failed(
+                Status::Unsupported,
+                "Android supports CLAP and HUPB Native ABI v1 plugins only",
+            );
         }
         let expected = if format == Format::Clap {
             super::bridge::Compatibility::AndroidArm64Candidate
