@@ -27,6 +27,14 @@ struct NoteEvent {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+struct ParameterEvent {
+    frame_offset: u32,
+    id: u32,
+    value: f32,
+}
+
+#[repr(C)]
 struct ParameterInfo {
     struct_size: u32,
     id: u32,
@@ -56,7 +64,8 @@ type Destroy = unsafe extern "C" fn(*mut c_void);
 type Activate = unsafe extern "C" fn(*mut c_void, u32, u32) -> i32;
 type Deactivate = unsafe extern "C" fn(*mut c_void);
 type Process = unsafe extern "C" fn(
-    *mut c_void, *const f32, *const f32, *mut f32, *mut f32, u32, *const NoteEvent, u32
+    *mut c_void, *const f32, *const f32, *mut f32, *mut f32, u32,
+    *const NoteEvent, u32, *const ParameterEvent, u32
 ) -> i32;
 type ParameterCount = unsafe extern "C" fn(*mut c_void) -> u32;
 type ParameterInfoFn = unsafe extern "C" fn(*mut c_void, u32, *mut ParameterInfo) -> i32;
@@ -192,9 +201,7 @@ impl Library for NativeLibrary {
                 raw.struct_size = std::mem::size_of::<ParameterInfo>() as u32;
                 let info_ok = os_host::guard::call(&module, || unsafe { info(instance, index, &mut raw) })
                     .map_err(|code| format!("{}: parameter metadata crashed ({})", desc.name, os_host::guard::describe(code)))?;
-                if info_ok != 0 {
-                    param_ids.push(raw.id);
-                }
+                param_ids.push(if info_ok != 0 { Some(raw.id) } else { None });
             }
         }
         let plugin = NativePlugin {
@@ -205,6 +212,7 @@ impl Library for NativeLibrary {
             active: false,
             param_ids,
             events: Vec::with_capacity(MAX_EVENTS),
+            parameter_events: Vec::with_capacity(MAX_EVENTS),
             scratch_left: vec![0.0; MAX_BLOCK],
             scratch_right: vec![0.0; MAX_BLOCK],
         };
@@ -218,8 +226,9 @@ struct NativePlugin {
     api: PluginApi,
     instance: *mut c_void,
     active: bool,
-    param_ids: Vec<u32>,
+    param_ids: Vec<Option<u32>>,
     events: Vec<NoteEvent>,
+    parameter_events: Vec<ParameterEvent>,
     scratch_left: Vec<f32>,
     scratch_right: Vec<f32>,
 }
@@ -248,9 +257,18 @@ impl NativePlugin {
         if !self.active || frames > MAX_BLOCK { return false; }
         let Some(process) = self.api.process else { return false };
         let events = if self.events.is_empty() { std::ptr::null() } else { self.events.as_ptr() };
-        let ok = unsafe { process(self.instance, input_l, input_r, output_l, output_r,
-            frames as u32, events, self.events.len() as u32) };
+        let parameter_events = if self.parameter_events.is_empty() {
+            std::ptr::null()
+        } else {
+            self.parameter_events.as_ptr()
+        };
+        let ok = unsafe { process(
+            self.instance, input_l, input_r, output_l, output_r, frames as u32,
+            events, self.events.len() as u32,
+            parameter_events, self.parameter_events.len() as u32,
+        ) };
         self.events.clear();
+        self.parameter_events.clear();
         ok != 0
     }
     fn set_value(&mut self, id: u32, value: f64) {
@@ -278,10 +296,19 @@ impl Instrument for NativePlugin {
     fn active(&self) -> bool {
         self.active && self.api.is_active.is_some_and(|f| unsafe { f(self.instance) != 0 })
     }
-    fn reset(&mut self) { self.events.clear(); }
-    fn param(&mut self, _offset: u32, index: u32, value: f64) {
-        if let Some(&id) = self.param_ids.get(index as usize) {
-            self.set_value(id, value);
+    fn reset(&mut self) {
+        self.events.clear();
+        self.parameter_events.clear();
+    }
+    fn param(&mut self, offset: u32, index: u32, value: f64) {
+        if self.parameter_events.len() < MAX_EVENTS {
+            if let Some(Some(id)) = self.param_ids.get(index as usize) {
+                self.parameter_events.push(ParameterEvent {
+                    frame_offset: offset,
+                    id: *id,
+                    value: value.clamp(0.0, 1.0) as f32,
+                });
+            }
         }
     }
 }
@@ -299,8 +326,13 @@ impl HostedEffect for NativePlugin {
             right[..frames].copy_from_slice(&self.scratch_right[..frames]);
         }
     }
-    fn reset_fx(&mut self) { self.events.clear(); }
-    fn param_fx(&mut self, _offset: u32, index: u32, value: f64) { self.param(0, index, value); }
+    fn reset_fx(&mut self) {
+        self.events.clear();
+        self.parameter_events.clear();
+    }
+    fn param_fx(&mut self, offset: u32, index: u32, value: f64) {
+        self.param(offset, index, value);
+    }
 }
 
 impl Plugin for NativePlugin {
