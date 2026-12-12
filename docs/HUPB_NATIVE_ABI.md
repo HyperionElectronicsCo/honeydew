@@ -1,0 +1,44 @@
+# HUPB Native Android Plugin ABI v1
+
+This document defines the first stable C ABI for third-party native Android plugins.
+The matching public header is [`include/hupb_plugin.h`](../include/hupb_plugin.h).
+
+## Target and packaging
+
+- ABI: Android ARM64 / `arm64-v8a` (`aarch64-linux-android`).
+- Binary: an ELF shared object built with the Android NDK.
+- Entry point: exported C symbol `hupb_plugin_query`.
+- Host ABI version: `1`.
+- Install location: app-private `files/plugins/native/`.
+- A filename suffix or ELF machine field alone never establishes plugin compatibility.
+
+A plugin package must include its shared object and any non-system dependencies in a package layout that the host can validate. HUPB must reject desktop ELF files, wrong architectures, missing entry points, incompatible ABI versions, malformed structure sizes and missing required callbacks before offering the plugin.
+
+## ABI rules
+
+1. Compile the exported entry point with C linkage and default symbol visibility.
+2. The query function must check `host_abi` and return non-zero only when it supports that version.
+3. Set every structure's `struct_size` and `abi_version`. The host must check the minimum known size before reading optional fields.
+4. Strings are UTF-8, NUL-terminated and remain valid until the shared library is unloaded.
+5. Audio is planar stereo float. Instrument output is generated into the output buffers; effects receive stereo input and write stereo output.
+6. Parameter values are normalized to `0.0..=1.0`. Parameter IDs remain stable across plugin versions.
+7. Audio processing must not allocate, perform file/network I/O, block on locks, or call UI APIs.
+8. The host owns the instance lifecycle and calls `deactivate` before `destroy`.
+9. Plugins must tolerate repeated activate/deactivate cycles and sample-rate changes.
+10. State is opaque to the host. A plugin must bound-check all state input and output.
+
+## Process contract
+
+The host supplies a frame count no greater than the maximum block size passed to `create` / `activate`. Note events are ordered by frame offset and use MIDI key, velocity and channel ranges. Effects process the supplied input; instruments may ignore input. A non-zero process result indicates success. On failure, the host must silence an instrument or pass the input through an effect and mark the instance failed.
+
+## Security and reliability
+
+A shared library executes native code during load and query. The ABI is not a sandbox. The first Android implementation must therefore validate the ELF and required exported symbol before loading, keep plugin loading off the real-time audio callback, guard all ABI calls, and fail closed on invalid metadata. In-process native code can still corrupt the host; crash isolation requires a separate process protocol and is not provided by this header.
+
+## Current implementation status
+
+This commit defines the ABI contract and public header. It does **not** yet provide the Rust loader/adapter, a plugin SDK sample, process isolation, editor support, or device-tested native plugin playback. Do not mark arbitrary `.so` files as supported until those pieces land.
+
+## VST3 relationship
+
+VST3 is a separate C++ ABI and is not binary-compatible with HUPB Native. A VST3-to-HUPB port requires source code and a VST3 SDK/platform port or a separately maintained compatibility adapter. Renaming or wrapping a desktop VST3 binary is not conversion. HUPB must preserve the original format identity and report the actual build/runtime result.
