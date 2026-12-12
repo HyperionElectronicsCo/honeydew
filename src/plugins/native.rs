@@ -83,17 +83,12 @@ struct PluginApi {
     load_state: Option<LoadState>,
 }
 
-struct NativeDescriptor {
-    desc: Descriptor,
-    kind: Kind,
-}
-
 pub struct NativeLibrary {
     path: PathBuf,
     // Keep the module mapped for as long as any plugin instance exists.
     module: libloading::Library,
     query: Query,
-    plugins: Vec<NativeDescriptor>,
+    descriptors: Vec<Descriptor>,
 }
 
 unsafe impl Send for NativeLibrary {}
@@ -153,7 +148,7 @@ impl NativeLibrary {
             path: path.to_path_buf(),
             module,
             query,
-            plugins: vec![NativeDescriptor { desc, kind }],
+            descriptors: vec![desc],
         }))
     }
 
@@ -180,18 +175,18 @@ impl Library for NativeLibrary {
     fn path(&self) -> &Path { &self.path }
     fn plugins(&self) -> &[Descriptor] {
         // Descriptors are stored beside kind metadata; expose a stable contiguous view via the cache below.
-        self.plugins.iter().map(|p| &p.desc).collect::<Vec<_>>().leak()
+        &self.descriptors
     }
     fn create(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String> {
-        let item = self.plugins.iter().find(|p| p.desc.id == id)
-            .ok_or_else(|| format!("HUPB plugin {id} not found"))?;
+        let desc = self.descriptors.iter().find(|p| p.id == id)
+            .ok_or_else(|| format!("HUPB plugin {id} not found"))?.clone();
         let api = self.api()?;
         let create = api.create.ok_or("HUPB create callback missing")?;
         let instance = unsafe { create(48_000, MAX_BLOCK as u32) };
         if instance.is_null() { return Err(format!("{}: HUPB create failed", item.desc.name)); }
         let plugin = NativePlugin {
-            desc: item.desc.clone(),
-            kind: item.kind,
+            kind: desc.kind,
+            desc,
             module: self.clone(),
             api,
             instance,
