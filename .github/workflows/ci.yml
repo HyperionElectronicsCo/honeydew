@@ -59,6 +59,9 @@ jobs:
           cmake --build "$RUNNER_TEMP/hupb-native" --config Release
           mkdir -p target
           cp "$RUNNER_TEMP/hupb-native/libhupb_sine_instrument.so" target/hupb_sine_instrument-arm64.so
+          llvm_readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$llvm_readelf" -h target/hupb_sine_instrument-arm64.so | grep -q "Machine:.*AArch64"
+          "$llvm_readelf" --dyn-syms --wide target/hupb_sine_instrument-arm64.so | grep -q "hupb_plugin_query"
           tools/android-dist.sh --release --arm64-only
           tools/android-dist.sh --release --base --arm64-only
       - name: Upload Android ARM64 CI APKs
