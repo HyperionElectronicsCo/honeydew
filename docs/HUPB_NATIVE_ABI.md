@@ -39,6 +39,10 @@ A shared library executes native code during load and query. The ABI is not a sa
 
 This commit defines the ABI contract and public header. It does **not** yet provide the Rust loader/adapter, a plugin SDK sample, process isolation, editor support, or device-tested native plugin playback. Do not mark arbitrary `.so` files as supported until those pieces land.
 
+## SDK example
+
+A minimal Android ARM64 sine-instrument example is in [\`examples/hupb-native\`](../examples/hupb-native/README.md). It exercises the declared metadata, lifecycle, stereo audio, note, parameter and state callbacks. It is a developer example only; Honeydew does not yet load it.
+
 ## VST3 relationship
 
-VST3 is a separate C++ ABI and is not binary-compatible with HUPB Native. A VST3-to-HUPB port requires source code and a VST3 SDK/platform port or a separately maintained compatibility adapter. Renaming or wrapping a desktop VST3 binary is not conversion. HUPB must preserve the original format identity and report the actual build/runtime result.
+VST3 is a separate C++ ABI and is not binary-compatible with HUPB Native. The official Steinberg VST3 SDK platform table currently lists Windows, macOS, iOS and Linux, but not Android. An Android host therefore needs a custom Android platform port of the VST3 hosting layer and its dependencies, plus compatible ARM64 plugin binaries; this is not provided by the current SDK build configuration. A VST3-to-HUPB port requires plugin source code and a separately maintained adapter, and cannot load an ordinary desktop VST3 binary. Renaming or wrapping a desktop VST3 binary is not conversion. HUPB must preserve the original format identity and report the actual build/runtime result.
