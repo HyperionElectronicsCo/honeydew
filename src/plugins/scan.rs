@@ -348,6 +348,11 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
         if format != Format::Clap {
             return Scanned::failed(Status::Unsupported, "Android currently hosts Android ARM64 CLAP plugins only");
         }
+        match super::bridge::inspect(path) {
+            Ok(artifact) if artifact.compatibility == super::bridge::Compatibility::AndroidArm64Candidate => {}
+            Ok(artifact) => return Scanned::failed(Status::Unsupported, artifact.explanation),
+            Err(error) => return Scanned::failed(Status::Error, error.to_string()),
+        }
         return match load_file(path, format) {
             Ok(lib) => Scanned::ok(lib.plugins().iter().map(Record::of).collect()),
             Err(error) => Scanned::failed(Status::Error, error),
