@@ -99,7 +99,7 @@ impl NativeLibrary {
     pub fn load(path: &Path) -> Result<Arc<Self>, String> {
         let module = unsafe { os_host::load_module(path)? };
         let query = unsafe {
-            let symbol = module.get::<Query>(b"hupb_plugin_query\\0")
+            let symbol = module.get::<Query>(b"hupb_plugin_query\0")
                 .map_err(|e| format!("{}: missing HUPB entry point: {e}", path.display()))?;
             *symbol
         };
