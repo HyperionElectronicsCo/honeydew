@@ -71,6 +71,10 @@ jobs:
           CARGO_BUILD_JOBS: '2'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          cmake -S examples/hupb-native -B "$RUNNER_TEMP/hupb-native" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/hupb-native" --config Release
           tools/android-dist.sh --release --arm64-only
           tools/android-dist.sh --release --base --arm64-only
       - name: Remove temporary signing key
