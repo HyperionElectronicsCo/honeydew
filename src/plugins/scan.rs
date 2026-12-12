@@ -10,7 +10,6 @@
 //! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
 use std::collections::{HashMap, HashSet};
-#[cfg(not(target_os = "android"))]
 use std::io::{BufRead, BufReader};
 use std::io::Write;
 use std::path::{Path, PathBuf};
