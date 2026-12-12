@@ -76,8 +76,10 @@ pub fn detect_format(path: &Path) -> PluginFormat {
         PluginFormat::Clap
     } else if name.ends_with(".vst3") || name.ends_with(".vst3.so") {
         PluginFormat::Vst3
-    } else if name.ends_with(".vst") || name.ends_with(".dll") || name.ends_with(".so") {
+    } else if name.ends_with(".vst") || name.ends_with(".dll") {
         PluginFormat::Vst2
+    } else if name.ends_with(".hplug") || name.ends_with(".android-plugin") || name.ends_with(".so") {
+        PluginFormat::AndroidNative
     } else {
         PluginFormat::Unknown
     }
@@ -203,7 +205,8 @@ mod tests {
     fn detects_formats_without_loading_code() {
         assert_eq!(detect_format(Path::new("synth.clap")), PluginFormat::Clap);
         assert_eq!(detect_format(Path::new("legacy.vst3")), PluginFormat::Vst3);
-        assert_eq!(detect_format(Path::new("effect.so")), PluginFormat::Vst2);
+        assert_eq!(detect_format(Path::new("effect.so")), PluginFormat::AndroidNative);
+        assert_eq!(detect_format(Path::new("legacy.dll")), PluginFormat::Vst2);
     }
 
     #[test]
