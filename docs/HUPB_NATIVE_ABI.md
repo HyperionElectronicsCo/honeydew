@@ -29,7 +29,7 @@ A plugin package must include its shared object and any non-system dependencies 
 
 ## Process contract
 
-The host supplies a frame count no greater than the maximum block size passed to `create` / `activate`. Note events are ordered by frame offset and use MIDI key, velocity and channel ranges. Effects process the supplied input; instruments may ignore input. A non-zero process result indicates success. On failure, the host silences an instrument or passes the input through an effect. The optional `is_active` callback reports whether an instrument has voices or a tail that still needs rendering.
+The host supplies a frame count no greater than the maximum block size passed to `create` / `activate`. Note and parameter events are ordered by frame offset; parameter automation is delivered sample-accurately with normalized values. Note events use MIDI key, velocity and channel ranges. Effects process the supplied input; instruments may ignore input. A non-zero process result indicates success. On failure, the host silences an instrument or passes the input through an effect. The optional `is_active` callback reports whether an instrument has voices or a tail that still needs rendering.
 
 ## Security and reliability
 
