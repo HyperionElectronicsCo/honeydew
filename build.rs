@@ -3,10 +3,10 @@ use std::path::Path;
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(has_app_font)");
     println!("cargo::rustc-check-cfg=cfg(plugin_host)");
-    // Third-party plugins (VST3, VST2, CLAP) are hosted on the desktop only: not on the web, Android or iOS.
+    // Third-party CLAP plugins are hosted on Android; VST2/VST3 remain desktop-only.
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if arch != "wasm32" && os != "android" && os != "ios" {
+    if arch != "wasm32" && os != "ios" {
         println!("cargo::rustc-cfg=plugin_host");
     }
     // `desktop`: the desktop sound modes and the MCP token (getrandom). `x11`: plugin editor
