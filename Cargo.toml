@@ -85,6 +85,8 @@ android-activity = { version = "0.6.1", features = ["native-activity"] }
 jni = "0.21.1"
 # The rack workers' priority (`audio_engine::parallel`). Already in the tree (CPAL).
 libc = "0.2"
+# Runtime loading of user-installed HUPB Native ABI modules (Android ARM64).
+libloading = "0.8.9"
 
 # iOS draws with Metal through wgpu (OpenGL ES is not available there through glutin). The Objective-C bindings are the
 # versions winit and egui-winit use on iOS: the document pickers, the audio session and the microphone permission
