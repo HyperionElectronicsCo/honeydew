@@ -13,6 +13,7 @@
 
 pub mod bridge;
 #[cfg(target_os = "android")]
+#[rustfmt::skip]
 mod native;
 pub mod builtin;
 mod engine;
