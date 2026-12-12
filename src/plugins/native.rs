@@ -260,6 +260,17 @@ impl NativePlugin {
             return false;
         }
         let Some(process) = self.api.process else { return false };
+        if frames == 0 {
+            self.events.clear();
+            self.parameter_events.clear();
+            return true;
+        }
+        self.events.retain(|event| (event.frame_offset as usize) < frames);
+        self.parameter_events.retain(|event| {
+            (event.frame_offset as usize) < frames && event.value.is_finite()
+        });
+        self.events.sort_unstable_by_key(|event| event.frame_offset);
+        self.parameter_events.sort_unstable_by_key(|event| event.frame_offset);
         let events = if self.events.is_empty() { std::ptr::null() } else { self.events.as_ptr() };
         let parameter_events = if self.parameter_events.is_empty() {
             std::ptr::null()
@@ -273,12 +284,12 @@ impl NativePlugin {
         ) };
         self.events.clear();
         self.parameter_events.clear();
-        ok != 0
-    }
-    fn set_value(&mut self, id: u32, value: f64) {
-        if let Some(set) = self.api.parameter_set {
-            unsafe { set(self.instance, id, value.clamp(0.0, 1.0) as f32); }
+        if ok == 0 {
+            return false;
         }
+        let left = unsafe { std::slice::from_raw_parts(output_l, frames) };
+        let right = unsafe { std::slice::from_raw_parts(output_r, frames) };
+        left.iter().chain(right).all(|sample| sample.is_finite())
     }
 }
 
@@ -306,14 +317,15 @@ impl Instrument for NativePlugin {
         self.parameter_events.clear();
     }
     fn param(&mut self, offset: u32, index: u32, value: f64) {
-        if self.parameter_events.len() < MAX_EVENTS {
-            if let Some(Some(id)) = self.param_ids.get(index as usize) {
-                self.parameter_events.push(ParameterEvent {
-                    frame_offset: offset,
-                    id: *id,
-                    value: value.clamp(0.0, 1.0) as f32,
-                });
-            }
+        if !value.is_finite() || self.parameter_events.len() >= MAX_EVENTS {
+            return;
+        }
+        if let Some(Some(id)) = self.param_ids.get(index as usize) {
+            self.parameter_events.push(ParameterEvent {
+                frame_offset: offset,
+                id: *id,
+                value: value.clamp(0.0, 1.0) as f32,
+            });
         }
     }
 }
@@ -395,10 +407,16 @@ impl Plugin for NativePlugin {
         })
     }
     fn param_value(&self, id: u32) -> Option<f64> {
-        self.api.parameter_get.map(|f| unsafe { f(self.instance, id) as f64 })
+        self.api.parameter_get.and_then(|f| {
+            let value = unsafe { f(self.instance, id) } as f64;
+            value.is_finite().then_some(value)
+        })
     }
     fn set_param(&mut self, id: u32, value: f64) -> bool {
-        self.api.parameter_set.is_some_and(|f| unsafe { f(self.instance, id, value.clamp(0.0, 1.0) as f32) != 0 })
+        value.is_finite()
+            && self.api.parameter_set.is_some_and(|f| unsafe {
+                f(self.instance, id, value.clamp(0.0, 1.0) as f32) != 0
+            })
     }
 }
 
