@@ -485,9 +485,15 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             Format::Native => super::native::NativeLibrary::load(path)
                 .map(|library| library as Arc<dyn Library>),
             #[cfg(not(target_os = "android"))]
-            Format::Native => Err(format!("{}: HUPB Native plugins are Android-only", path.display())),
+            Format::Native => Err(format!(
+                "{}: HUPB Native plugins are Android-only",
+                path.display()
+            )),
             #[cfg(target_os = "android")]
-            _ => Err(format!("{}: Android supports ARM64 CLAP and HUPB Native ABI v1 only", path.display())),
+            _ => Err(format!(
+                "{}: Android supports ARM64 CLAP and HUPB Native ABI v1 only",
+                path.display()
+            )),
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
