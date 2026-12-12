@@ -196,9 +196,10 @@ pub fn rescan_folders(folders: &[String], all: bool) {
             plugin_folders.push(data.join("plugins").join("native"));
             plugin_folders.push(data.join("plugins").join("vst3"));
         }
-        // External app-specific storage is accessible over USB for installing user-supplied native modules.
+        // External app-specific storage is accessible over USB for installing user-supplied ARM64 modules/bundles.
         if let Some(data) = crate::android::external_dir() {
             plugin_folders.push(data.join("plugins").join("native"));
+            plugin_folders.push(data.join("plugins").join("vst3"));
         }
         for folder in plugin_folders {
             if let Err(error) = std::fs::create_dir_all(&folder) {
