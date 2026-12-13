@@ -11,7 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Hosts one third-party native plugin in a process separate from Honeydew's UI/audio process.
+ * Hosts Android CLAP, VST3 and HUPB Native plugin instances in a process separate from Honeydew's UI/audio process.
  * A fatal native plugin fault kills this service process, not the main app process.
  */
 public final class PluginWorkerService extends Service {
