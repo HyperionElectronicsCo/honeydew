@@ -38,6 +38,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
     output_fd: jni::sys::jint,
     plugin_path: jni::objects::JString<'_>,
     plugin_id: jni::objects::JString<'_>,
+    plugin_format: jni::objects::JString<'_>,
     sample_rate: jni::sys::jint,
 ) -> jni::sys::jint {
     use std::os::fd::{FromRawFd, OwnedFd};
@@ -63,7 +64,22 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
             return -1;
         }
     };
-    match crate::plugins::worker::run(control, input, output, &path, &id, sample_rate as u32) {
+    let format = match env.get_string(&plugin_format) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin format: {error}");
+            return -1;
+        }
+    };
+    match crate::plugins::worker::run(
+        control,
+        input,
+        output,
+        &path,
+        &id,
+        &format,
+        sample_rate as u32,
+    ) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("plugin worker: {error}");
@@ -733,23 +749,26 @@ pub(crate) fn start_plugin_worker(
     output_fd: i32,
     plugin_path: &str,
     plugin_id: &str,
+    plugin_format: &str,
     sample_rate: u32,
 ) -> Result<(), String> {
     let mut started = false;
     with_activity_unlocked(|env, activity| {
         let path = env.auto_local(env.new_string(plugin_path)?);
         let id = env.auto_local(env.new_string(plugin_id)?);
+        let format = env.auto_local(env.new_string(plugin_format)?);
         started = env
             .call_method(
                 activity,
                 "startPluginWorker",
-                "(IIILjava/lang/String;Ljava/lang/String;I)Z",
+                "(IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z",
                 &[
                     jni::objects::JValue::Int(control_fd),
                     jni::objects::JValue::Int(input_fd),
                     jni::objects::JValue::Int(output_fd),
                     jni::objects::JValue::Object(path.as_ref()),
                     jni::objects::JValue::Object(id.as_ref()),
+                    jni::objects::JValue::Object(format.as_ref()),
                     jni::objects::JValue::Int(sample_rate as i32),
                 ],
             )?
