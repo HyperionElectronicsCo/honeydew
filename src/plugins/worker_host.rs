@@ -186,7 +186,12 @@ impl WorkerSession {
 
     /// Queues a note-on event without allocating or waiting for a reply.
     pub fn note_on(&self, offset: u32, key: u8, velocity: f32) -> bool {
-        let Ok(payload) = (NoteCommand { offset, key, velocity }).encode_note_on() else {
+        let Ok(payload) = (NoteCommand {
+            offset,
+            key,
+            velocity,
+        })
+        .encode_note_on() else {
             return false;
         };
         self.send_fixed(Opcode::NoteOn, &payload)
@@ -194,7 +199,12 @@ impl WorkerSession {
 
     /// Queues a note-off event without allocating or waiting for a reply.
     pub fn note_off(&self, offset: u32, key: u8) -> bool {
-        let Ok(payload) = (NoteCommand { offset, key, velocity: 0.0 }).encode_note_off() else {
+        let Ok(payload) = (NoteCommand {
+            offset,
+            key,
+            velocity: 0.0,
+        })
+        .encode_note_off() else {
             return false;
         };
         self.send_fixed(Opcode::NoteOff, &payload)
