@@ -10,8 +10,8 @@
 //! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
 use std::io::Write;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -354,11 +354,13 @@ fn inspect_android_vst3(path: &Path) -> Result<(), String> {
     let mut header = [0u8; 20];
     std::fs::File::open(&module)
         .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(|error| format!(
-            "{}: cannot read Android VST3 module {}: {error}",
-            path.display(),
-            module.display()
-        ))?;
+        .map_err(|error| {
+            format!(
+                "{}: cannot read Android VST3 module {}: {error}",
+                path.display(),
+                module.display()
+            )
+        })?;
     match super::bridge::elf_abi(&header) {
         super::bridge::ElfAbi::Arm64 => Ok(()),
         abi => Err(format!(
@@ -516,8 +518,9 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
             #[cfg(not(target_os = "android"))]
             Format::Vst2 => os_vst2::Module::load(path).map(|l| l as Arc<dyn Library>),
             #[cfg(target_os = "android")]
-            Format::Native => super::native::NativeLibrary::load(path)
-                .map(|library| library as Arc<dyn Library>),
+            Format::Native => {
+                super::native::NativeLibrary::load(path).map(|library| library as Arc<dyn Library>)
+            }
             #[cfg(target_os = "android")]
             Format::Vst3 => os_vst3::Module::load(path).map(|library| library as Arc<dyn Library>),
             #[cfg(not(target_os = "android"))]
