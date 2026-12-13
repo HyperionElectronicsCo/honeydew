@@ -1,6 +1,6 @@
 //! Android plugin worker runtime. Runs only in the dedicated service process.
 //!
-//! The worker owns the native plugin instance. The app process exchanges bounded control frames and
+//! The worker owns the third-party plugin instance. The app process exchanges bounded control frames and
 //! fixed-size audio blocks through shared-memory rings; a native plugin fault therefore terminates this
 //! process rather than the audio/UI process.
 
