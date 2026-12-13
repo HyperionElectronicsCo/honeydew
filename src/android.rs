@@ -47,6 +47,10 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
     if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
         return -1;
     }
+    // SAFETY: Java detached each descriptor and transferred sole ownership to this native entry point.
+    let control = unsafe { OwnedFd::from_raw_fd(control_fd) };
+    let input = unsafe { OwnedFd::from_raw_fd(input_fd) };
+    let output = unsafe { OwnedFd::from_raw_fd(output_fd) };
     let path = match env.get_string(&plugin_path) {
         Ok(value) => value.to_string_lossy().into_owned(),
         Err(error) => {
@@ -61,10 +65,6 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
             return -1;
         }
     };
-    // SAFETY: Java detached each descriptor and transferred sole ownership to this native entry point.
-    let control = unsafe { OwnedFd::from_raw_fd(control_fd) };
-    let input = unsafe { OwnedFd::from_raw_fd(input_fd) };
-    let output = unsafe { OwnedFd::from_raw_fd(output_fd) };
     match crate::plugins::worker::run(control, input, output, &path, &id, sample_rate as u32) {
         Ok(()) => 0,
         Err(error) => {
