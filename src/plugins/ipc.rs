@@ -58,7 +58,6 @@ impl TryFrom<u16> for Opcode {
     }
 }
 
-
 /// Fixed-width parameter update payload: little-endian parameter id followed by normalized f64 value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParameterCommand {
