@@ -24,11 +24,7 @@ pub struct WorkerSession {
 
 impl WorkerSession {
     /// Starts a worker and waits for its bounded protocol handshake.
-    pub fn start(
-        plugin_path: &str,
-        plugin_id: &str,
-        sample_rate: u32,
-    ) -> Result<Self, String> {
+    pub fn start(plugin_path: &str, plugin_id: &str, sample_rate: u32) -> Result<Self, String> {
         if plugin_path.is_empty() || plugin_id.is_empty() || sample_rate == 0 {
             return Err("invalid plugin worker configuration".into());
         }
@@ -50,7 +46,10 @@ impl WorkerSession {
             )
         };
         if result != 0 {
-            return Err(format!("create worker socket pair: {}", io::Error::last_os_error()));
+            return Err(format!(
+                "create worker socket pair: {}",
+                io::Error::last_os_error()
+            ));
         }
         // SAFETY: socketpair returned two distinct, owned descriptors.
         let control = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
@@ -153,7 +152,9 @@ impl WorkerSession {
     }
 
     fn send(&self, frame: &ControlFrame) -> Result<(), String> {
-        let bytes = frame.encode().map_err(|e| format!("encode worker command: {e}"))?;
+        let bytes = frame
+            .encode()
+            .map_err(|e| format!("encode worker command: {e}"))?;
         let sent = unsafe {
             libc::send(
                 self.control.as_raw_fd(),
@@ -163,7 +164,10 @@ impl WorkerSession {
             )
         };
         if sent < 0 {
-            return Err(format!("send worker command: {}", io::Error::last_os_error()));
+            return Err(format!(
+                "send worker command: {}",
+                io::Error::last_os_error()
+            ));
         }
         if sent as usize != bytes.len() {
             return Err("short worker control packet".into());
@@ -208,7 +212,12 @@ impl WorkerSession {
     /// Requests orderly shutdown. Closing the session also closes the socket, so a worker
     /// that has already crashed is harmless here.
     pub fn stop(&mut self) {
-        if let Ok(frame) = ControlFrame::new(Opcode::Stop, self.request_id, self.next_sequence, Vec::new()) {
+        if let Ok(frame) = ControlFrame::new(
+            Opcode::Stop,
+            self.request_id,
+            self.next_sequence,
+            Vec::new(),
+        ) {
             let _ = self.send(&frame);
         }
     }
