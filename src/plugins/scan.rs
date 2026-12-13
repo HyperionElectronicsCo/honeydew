@@ -10,11 +10,14 @@
 //! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
-use std::io::{BufRead, BufReader};
+#[cfg(not(target_os = "android"))]
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "android"))]
+use std::sync::mpsc;
+#[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant};
 
 use os_host::{Descriptor, Format, Kind, Library};
