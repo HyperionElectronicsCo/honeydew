@@ -207,18 +207,19 @@ impl WorkerSession {
             sequence: self.next_sequence,
             payload_len: N as u32,
         };
-        let mut packet = [0_u8; HEADER_BYTES + N];
+        let mut packet = [0_u8; HEADER_BYTES + NoteCommand::NOTE_ON_BYTES];
+        let packet_len = HEADER_BYTES + N;
         packet[..HEADER_BYTES].copy_from_slice(&header.encode());
-        packet[HEADER_BYTES..].copy_from_slice(payload);
+        packet[HEADER_BYTES..packet_len].copy_from_slice(payload);
         let sent = unsafe {
             libc::send(
                 self.control.as_raw_fd(),
                 packet.as_ptr().cast(),
-                packet.len(),
+                packet_len,
                 libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
             )
         };
-        sent == packet.len() as isize
+        sent == packet_len as isize
     }
 
     /// Queues one stereo block without blocking or allocating. False means the ring was full.
