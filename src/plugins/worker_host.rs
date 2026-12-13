@@ -2,13 +2,14 @@
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
     AUDIO_CHANNELS, AudioHeader, ControlFrame, HEADER_BYTES, Header, MAX_AUDIO_FRAMES,
     MAX_AUDIO_PACKET_BYTES, MAX_AUDIO_SAMPLES, MAX_PACKET_BYTES, NoteCommand, Opcode,
-    ParameterCommand,
+    ParameterCommand, WorkerPluginInfo, MAX_CONTROL_BYTES,
 };
 
 /// A worker process and the two shared-memory rings connecting it to the audio host.
@@ -20,7 +21,7 @@ pub struct WorkerSession {
     input: SharedRingMapping,
     output: SharedRingMapping,
     next_sequence: u64,
-    request_id: u64,
+    request_id: AtomicU64,
     metadata: Option<WorkerPluginInfo>,
 }
 
@@ -81,7 +82,7 @@ impl WorkerSession {
             input,
             output,
             next_sequence: 0,
-            request_id: 1,
+            request_id: AtomicU64::new(1),
             metadata: None,
         };
         session.metadata = Some(session.handshake()?);
@@ -89,7 +90,8 @@ impl WorkerSession {
     }
 
     fn handshake(&mut self) -> Result<WorkerPluginInfo, String> {
-        let hello = ControlFrame::new(Opcode::Hello, self.request_id, 0, Vec::new())
+        let request_id = self.request_id.fetch_add(1, Ordering::Relaxed);
+        let hello = ControlFrame::new(Opcode::Hello, request_id, 0, Vec::new())
             .map_err(|e| format!("build worker handshake: {e}"))?;
         self.send(&hello)?;
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -145,13 +147,12 @@ impl WorkerSession {
                 return Err(String::from_utf8_lossy(&response.payload).into_owned());
             }
             if response.header.opcode != Opcode::HelloAck
-                || response.header.request_id != self.request_id
+                || response.header.request_id != request_id
             {
                 return Err("plugin worker returned an unexpected handshake response".into());
             }
             let metadata = serde_json::from_slice(&response.payload)
                 .map_err(|error| format!("invalid worker metadata: {error}"))?;
-            self.request_id = self.request_id.wrapping_add(1);
             return Ok(metadata);
         }
     }
@@ -178,6 +179,100 @@ impl WorkerSession {
             return Err("short worker control packet".into());
         }
         Ok(())
+    }
+
+    fn request_reply(
+        &self,
+        opcode: Opcode,
+        expected: Opcode,
+        payload: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        if payload.len() > MAX_CONTROL_BYTES {
+            return Err(format!("worker control payload exceeds {MAX_CONTROL_BYTES} bytes"));
+        }
+        let request_id = self.request_id.fetch_add(1, Ordering::Relaxed);
+        let frame = ControlFrame::new(opcode, request_id, self.next_sequence, payload)
+            .map_err(|error| format!("build worker request: {error}"))?;
+        self.send(&frame)?;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut packet = [0_u8; MAX_PACKET_BYTES];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("plugin worker request timed out".into());
+            }
+            let timeout = remaining.as_millis().min(i32::MAX as u128) as i32;
+            let mut descriptor = libc::pollfd {
+                fd: self.control.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+            if ready < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(format!("wait for plugin worker response: {error}"));
+            }
+            if ready == 0 {
+                continue;
+            }
+            if descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                return Err("plugin worker exited while handling a request".into());
+            }
+            let count = unsafe {
+                libc::recv(
+                    self.control.as_raw_fd(),
+                    packet.as_mut_ptr().cast(),
+                    packet.len(),
+                    0,
+                )
+            };
+            if count < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted
+                {
+                    continue;
+                }
+                return Err(format!("read plugin worker response: {error}"));
+            }
+            if count == 0 {
+                return Err("plugin worker closed its control socket".into());
+            }
+            let response = ControlFrame::decode(&packet[..count as usize])
+                .map_err(|error| format!("invalid worker response: {error}"))?;
+            if response.header.request_id != request_id {
+                continue;
+            }
+            if response.header.opcode == Opcode::Error {
+                return Err(String::from_utf8_lossy(&response.payload).into_owned());
+            }
+            if response.header.opcode != expected {
+                return Err("plugin worker returned an unexpected response".into());
+            }
+            return Ok(response.payload);
+        }
+    }
+
+    /// Requests a bounded plugin state snapshot on the control thread.
+    pub fn save_state(&self) -> Result<Vec<u8>, String> {
+        self.request_reply(Opcode::SaveState, Opcode::SaveState, Vec::new())
+    }
+
+    /// Restores a plugin state blob, bounded by the control protocol's packet limit.
+    pub fn restore_state(&self, state: &[u8]) -> Result<(), String> {
+        if state.len() > MAX_CONTROL_BYTES {
+            return Err(format!("plugin state exceeds {MAX_CONTROL_BYTES} bytes"));
+        }
+        self.request_reply(
+            Opcode::RestoreState,
+            Opcode::RestoreState,
+            state.to_vec(),
+        )
+        .map(|_| ())
     }
 
     /// Sends a fixed-width parameter update without allocating or waiting for a reply.
@@ -281,7 +376,7 @@ impl WorkerSession {
     pub fn stop(&mut self) {
         if let Ok(frame) = ControlFrame::new(
             Opcode::Stop,
-            self.request_id,
+            self.request_id.fetch_add(1, Ordering::Relaxed),
             self.next_sequence,
             Vec::new(),
         ) {
