@@ -108,8 +108,9 @@ public final class HoneydewActivity extends NativeActivity {
      */
     public boolean startPluginWorker(
             int controlFd, int inputFd, int outputFd,
-            String pluginPath, String pluginId, int sampleRate) {
-        if (isFinishing() || isDestroyed() || pluginPath == null || pluginId == null || sampleRate <= 0) {
+            String pluginPath, String pluginId, String pluginFormat, int sampleRate) {
+        if (isFinishing() || isDestroyed() || pluginPath == null || pluginId == null
+                || pluginFormat == null || sampleRate <= 0) {
             return false;
         }
         ParcelFileDescriptor control = null;
@@ -125,6 +126,7 @@ public final class HoneydewActivity extends NativeActivity {
             intent.putExtra("output", output);
             intent.putExtra("pluginPath", pluginPath);
             intent.putExtra("pluginId", pluginId);
+            intent.putExtra("pluginFormat", pluginFormat);
             intent.putExtra("sampleRate", sampleRate);
             startService(intent);
             return true;
