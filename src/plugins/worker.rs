@@ -13,7 +13,8 @@ use os_host::{Kind, Library, Plugin};
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
     AUDIO_CHANNELS, AudioHeader, ControlFrame, MAX_AUDIO_FRAMES, MAX_AUDIO_SAMPLES,
-    MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand,
+    MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand, WorkerParameterInfo,
+    WorkerPluginInfo,
 };
 use super::native::NativeLibrary;
 
@@ -58,7 +59,12 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
     };
 
     match frame.header.opcode {
-        Opcode::Hello => reply(fd, &frame, Opcode::HelloAck, Vec::new())?,
+        Opcode::Hello => {
+            let info = plugin_info(plugin);
+            let payload = serde_json::to_vec(&info)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            reply(fd, &frame, Opcode::HelloAck, payload)?;
+        },
         Opcode::SetParameter => {
             let command = ParameterCommand::decode(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -101,6 +107,45 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
         }
     }
     Ok(true)
+}
+
+fn plugin_info(plugin: &dyn Plugin) -> WorkerPluginInfo {
+    let descriptor = plugin.desc();
+    let params = (0..plugin.param_count().min(4096))
+        .filter_map(|index| {
+            let info = plugin.param_info(index)?;
+            let value = plugin.param_value(info.id).unwrap_or(info.default);
+            Some(WorkerParameterInfo {
+                id: info.id,
+                name: info.name,
+                unit: info.unit,
+                group: info.group,
+                min: info.min,
+                max: info.max,
+                default: info.default,
+                value,
+                steps: info.steps,
+                automatable: info.automatable,
+                read_only: info.read_only,
+                hidden: info.hidden,
+                bypass: info.bypass,
+                enumerated: info.enumerated,
+            })
+        })
+        .collect();
+    WorkerPluginInfo {
+        name: descriptor.name.clone(),
+        vendor: descriptor.vendor.clone(),
+        version: descriptor.version.clone(),
+        kind: match descriptor.kind {
+            Kind::Instrument => 1,
+            Kind::Effect => 2,
+            Kind::Other => 0,
+        },
+        latency: plugin.latency(),
+        sidechain: plugin.sidechain(),
+        params,
+    }
 }
 
 /// Runs one plugin instance until the host closes the control socket or sends Stop.
