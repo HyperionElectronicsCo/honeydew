@@ -285,6 +285,177 @@ pub fn decode_audio(
     Ok((header, samples))
 }
 
+
+/// Three-slot, fixed-capacity SPSC audio transport suitable for mapping the same shared-memory region in both
+/// processes. Create one ring in each direction. The producer never waits: a full ring returns `RingFull`.
+///
+/// The slot state is the ownership barrier: FREE -> WRITING -> READY -> READING -> FREE. Audio samples are
+/// touched only by the process that owns the slot. Atomics use Acquire/Release ordering across the shared mapping.
+pub const AUDIO_RING_SLOTS: usize = 3;
+pub const AUDIO_RING_MAGIC: [u8; 4] = *b"HAR1";
+pub const AUDIO_RING_VERSION: u32 = 1;
+pub const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * AUDIO_CHANNELS;
+
+const SLOT_FREE: u32 = 0;
+const SLOT_WRITING: u32 = 1;
+const SLOT_READY: u32 = 2;
+const SLOT_READING: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingError {
+    RingFull,
+    InvalidBlock(ProtocolErrorTag),
+    OutputTooSmall { required: usize, actual: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtocolErrorTag {
+    Frames,
+    Channels,
+    SampleCount,
+}
+
+#[repr(C, align(64))]
+pub struct AudioSlot {
+    state: std::sync::atomic::AtomicU32,
+    frames: std::sync::atomic::AtomicU32,
+    sample_count: std::sync::atomic::AtomicU32,
+    _reserved: std::sync::atomic::AtomicU32,
+    sequence: std::sync::atomic::AtomicU64,
+    samples: std::cell::UnsafeCell<[f32; MAX_AUDIO_SAMPLES]>,
+}
+
+// SAFETY: a slot's sample array is accessed only after its atomic state has been exclusively claimed by
+// the producer (WRITING) or consumer (READING). State publication uses Release/Acquire ordering.
+unsafe impl Sync for AudioSlot {}
+
+impl AudioSlot {
+    const fn new() -> Self {
+        Self {
+            state: std::sync::atomic::AtomicU32::new(SLOT_FREE),
+            frames: std::sync::atomic::AtomicU32::new(0),
+            sample_count: std::sync::atomic::AtomicU32::new(0),
+            _reserved: std::sync::atomic::AtomicU32::new(0),
+            sequence: std::sync::atomic::AtomicU64::new(0),
+            samples: std::cell::UnsafeCell::new([0.0; MAX_AUDIO_SAMPLES]),
+        }
+    }
+}
+
+/// Fixed-layout shared-memory region. Its layout is part of the Android worker ABI v1; do not reorder fields.
+/// Both processes map the same region read/write. It contains no pointers, heap references or variable-sized data.
+#[repr(C, align(64))]
+pub struct SharedAudioRing {
+    magic: [u8; 4],
+    version: u32,
+    slots: [AudioSlot; AUDIO_RING_SLOTS],
+}
+
+impl SharedAudioRing {
+    pub const fn new() -> Self {
+        Self {
+            magic: AUDIO_RING_MAGIC,
+            version: AUDIO_RING_VERSION,
+            slots: [AudioSlot::new(), AudioSlot::new(), AudioSlot::new()],
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.magic == AUDIO_RING_MAGIC && self.version == AUDIO_RING_VERSION
+    }
+
+    /// Push one interleaved stereo block without blocking or allocating.
+    pub fn push(&self, header: AudioHeader, samples: &[f32]) -> Result<(), RingError> {
+        let count = header.validate().map_err(|error| match error {
+            ProtocolError::InvalidAudioFrames(_) => RingError::InvalidBlock(ProtocolErrorTag::Frames),
+            ProtocolError::InvalidAudioChannels(_) => RingError::InvalidBlock(ProtocolErrorTag::Channels),
+            _ => RingError::InvalidBlock(ProtocolErrorTag::SampleCount),
+        })?;
+        if samples.len() != count {
+            return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
+        }
+        for slot in &self.slots {
+            if slot.state.compare_exchange(
+                SLOT_FREE,
+                SLOT_WRITING,
+                std::sync::atomic::Ordering::Acquire,
+                std::sync::atomic::Ordering::Relaxed,
+            ).is_ok() {
+                // SAFETY: this producer owns the slot while its state is SLOT_WRITING.
+                unsafe {
+                    let destination = &mut *slot.samples.get();
+                    for (out, input) in destination[..count].iter_mut().zip(samples) {
+                        *out = if input.is_finite() { *input } else { 0.0 };
+                    }
+                }
+                slot.frames.store(u32::from(header.frames), std::sync::atomic::Ordering::Relaxed);
+                slot.sample_count.store(count as u32, std::sync::atomic::Ordering::Relaxed);
+                slot.sequence.store(header.sequence, std::sync::atomic::Ordering::Relaxed);
+                slot.state.store(SLOT_READY, std::sync::atomic::Ordering::Release);
+                return Ok(());
+            }
+        }
+        Err(RingError::RingFull)
+    }
+
+    /// Pop exactly `expected_sequence` into caller-owned storage. Returns None when that block is not ready.
+    /// Stale blocks are discarded; a future block is left queued so a late expected block can still arrive.
+    pub fn pop(
+        &self,
+        expected_sequence: u64,
+        output: &mut [f32],
+    ) -> Result<Option<AudioHeader>, RingError> {
+        for slot in &self.slots {
+            if slot.state.load(std::sync::atomic::Ordering::Acquire) != SLOT_READY {
+                continue;
+            }
+            let sequence = slot.sequence.load(std::sync::atomic::Ordering::Relaxed);
+            if sequence > expected_sequence {
+                continue;
+            }
+            if slot.state.compare_exchange(
+                SLOT_READY,
+                SLOT_READING,
+                std::sync::atomic::Ordering::Acquire,
+                std::sync::atomic::Ordering::Relaxed,
+            ).is_err() {
+                continue;
+            }
+            if sequence < expected_sequence {
+                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                continue;
+            }
+            let frames = slot.frames.load(std::sync::atomic::Ordering::Relaxed) as usize;
+            let count = slot.sample_count.load(std::sync::atomic::Ordering::Relaxed) as usize;
+            if frames == 0 || frames > MAX_AUDIO_FRAMES || count != frames * AUDIO_CHANNELS {
+                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
+            }
+            if output.len() < count {
+                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                return Err(RingError::OutputTooSmall { required: count, actual: output.len() });
+            }
+            // SAFETY: this consumer owns the slot while its state is SLOT_READING.
+            unsafe {
+                output[..count].copy_from_slice(&(&*slot.samples.get())[..count]);
+            }
+            slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+            return Ok(Some(AudioHeader {
+                sequence,
+                frames: frames as u16,
+                channels: AUDIO_CHANNELS as u8,
+            }));
+        }
+        Ok(None)
+    }
+}
+
+impl Default for SharedAudioRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +498,22 @@ mod tests {
             decode_audio(&bytes, 10),
             Err(ProtocolError::SequenceMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn shared_audio_ring_is_bounded_and_nonblocking() {
+        let ring = SharedAudioRing::new();
+        assert!(ring.is_valid());
+        let header = AudioHeader { sequence: 1, frames: 2, channels: 2 };
+        ring.push(header, &[0.1, 0.2, 0.3, 0.4]).unwrap();
+        let mut output = [0.0; 4];
+        assert_eq!(ring.pop(1, &mut output).unwrap(), Some(header));
+        assert_eq!(output, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(ring.pop(2, &mut output).unwrap(), None);
+        assert_eq!(ring.push(header, &[0.0; 4]), Ok(()));
+        assert_eq!(ring.push(header, &[0.0; 4]), Ok(()));
+        assert_eq!(ring.push(header, &[0.0; 4]), Ok(()));
+        assert_eq!(ring.push(header, &[0.0; 4]), Err(RingError::RingFull));
     }
 
     #[test]
