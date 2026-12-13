@@ -140,5 +140,10 @@ fn map_ring(fd: i32, len: usize) -> io::Result<NonNull<SharedAudioRing>> {
     if address == libc::MAP_FAILED {
         return Err(io::Error::last_os_error());
     }
-    NonNull::new(address.cast()).ok_or_else(|| io::Error::other("mmap returned a null address"))
+    if address.is_null() {
+        // SAFETY: mmap succeeded at address zero; release the mapping before reporting the invalid pointer.
+        unsafe { libc::munmap(address, len) };
+        return Err(io::Error::other("mmap returned a null address"));
+    }
+    Ok(NonNull::new(address.cast()).expect("non-null mmap address"))
 }
