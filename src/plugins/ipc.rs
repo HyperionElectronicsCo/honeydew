@@ -71,7 +71,10 @@ impl ParameterCommand {
 
     pub fn encode(self) -> Result<[u8; Self::BYTES], ProtocolError> {
         if !self.value.is_finite() || !(0.0..=1.0).contains(&self.value) {
-            return Err(ProtocolError::LengthMismatch { declared: Self::BYTES, actual: 0 });
+            return Err(ProtocolError::LengthMismatch {
+                declared: Self::BYTES,
+                actual: 0,
+            });
         }
         let mut bytes = [0; Self::BYTES];
         bytes[..4].copy_from_slice(&self.id.to_le_bytes());
@@ -81,7 +84,10 @@ impl ParameterCommand {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
         if bytes.len() != Self::BYTES {
-            return Err(ProtocolError::LengthMismatch { declared: Self::BYTES, actual: bytes.len() });
+            return Err(ProtocolError::LengthMismatch {
+                declared: Self::BYTES,
+                actual: bytes.len(),
+            });
         }
         let command = Self {
             id: u32::from_le_bytes(bytes[..4].try_into().unwrap()),
@@ -107,7 +113,10 @@ impl NoteCommand {
     pub const NOTE_ON_BYTES: usize = 9;
 
     pub fn encode_note_on(self) -> Result<[u8; Self::NOTE_ON_BYTES], ProtocolError> {
-        if self.key > 127 || !self.velocity.is_finite() || !(0.0..=1.0).contains(&self.velocity) {
+        if self.key > 127
+            || !self.velocity.is_finite()
+            || !(0.0..=1.0).contains(&self.velocity)
+        {
             return Err(ProtocolError::ReservedBits);
         }
         let mut bytes = [0; Self::NOTE_ON_BYTES];
@@ -119,14 +128,20 @@ impl NoteCommand {
 
     pub fn decode_note_on(bytes: &[u8]) -> Result<Self, ProtocolError> {
         if bytes.len() != Self::NOTE_ON_BYTES {
-            return Err(ProtocolError::LengthMismatch { declared: Self::NOTE_ON_BYTES, actual: bytes.len() });
+            return Err(ProtocolError::LengthMismatch {
+                declared: Self::NOTE_ON_BYTES,
+                actual: bytes.len(),
+            });
         }
         let command = Self {
             offset: u32::from_le_bytes(bytes[..4].try_into().unwrap()),
             key: bytes[4],
             velocity: f32::from_le_bytes(bytes[5..].try_into().unwrap()),
         };
-        if command.key > 127 || !command.velocity.is_finite() || !(0.0..=1.0).contains(&command.velocity) {
+        if command.key > 127
+            || !command.velocity.is_finite()
+            || !(0.0..=1.0).contains(&command.velocity)
+        {
             return Err(ProtocolError::ReservedBits);
         }
         Ok(command)
@@ -144,7 +159,10 @@ impl NoteCommand {
 
     pub fn decode_note_off(bytes: &[u8]) -> Result<(u32, u8), ProtocolError> {
         if bytes.len() != Self::NOTE_OFF_BYTES {
-            return Err(ProtocolError::LengthMismatch { declared: Self::NOTE_OFF_BYTES, actual: bytes.len() });
+            return Err(ProtocolError::LengthMismatch {
+                declared: Self::NOTE_OFF_BYTES,
+                actual: bytes.len(),
+            });
         }
         let offset = u32::from_le_bytes(bytes[..4].try_into().unwrap());
         let key = bytes[4];
