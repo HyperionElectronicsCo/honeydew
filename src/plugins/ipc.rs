@@ -285,7 +285,6 @@ pub fn decode_audio(
     Ok((header, samples))
 }
 
-
 /// Three-slot, fixed-capacity SPSC audio transport suitable for mapping the same shared-memory region in both
 /// processes. Create one ring in each direction. The producer never waits: a full ring returns `RingFull`.
 ///
@@ -367,20 +366,28 @@ impl SharedAudioRing {
     /// Push one interleaved stereo block without blocking or allocating.
     pub fn push(&self, header: AudioHeader, samples: &[f32]) -> Result<(), RingError> {
         let count = header.validate().map_err(|error| match error {
-            ProtocolError::InvalidAudioFrames(_) => RingError::InvalidBlock(ProtocolErrorTag::Frames),
-            ProtocolError::InvalidAudioChannels(_) => RingError::InvalidBlock(ProtocolErrorTag::Channels),
+            ProtocolError::InvalidAudioFrames(_) => {
+                RingError::InvalidBlock(ProtocolErrorTag::Frames)
+            }
+            ProtocolError::InvalidAudioChannels(_) => {
+                RingError::InvalidBlock(ProtocolErrorTag::Channels)
+            }
             _ => RingError::InvalidBlock(ProtocolErrorTag::SampleCount),
         })?;
         if samples.len() != count {
             return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
         }
         for slot in &self.slots {
-            if slot.state.compare_exchange(
-                SLOT_FREE,
-                SLOT_WRITING,
-                std::sync::atomic::Ordering::Acquire,
-                std::sync::atomic::Ordering::Relaxed,
-            ).is_ok() {
+            if slot
+                .state
+                .compare_exchange(
+                    SLOT_FREE,
+                    SLOT_WRITING,
+                    std::sync::atomic::Ordering::Acquire,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+            {
                 // SAFETY: this producer owns the slot while its state is SLOT_WRITING.
                 unsafe {
                     let destination = &mut *slot.samples.get();
@@ -388,10 +395,16 @@ impl SharedAudioRing {
                         *out = if input.is_finite() { *input } else { 0.0 };
                     }
                 }
-                slot.frames.store(u32::from(header.frames), std::sync::atomic::Ordering::Relaxed);
-                slot.sample_count.store(count as u32, std::sync::atomic::Ordering::Relaxed);
-                slot.sequence.store(header.sequence, std::sync::atomic::Ordering::Relaxed);
-                slot.state.store(SLOT_READY, std::sync::atomic::Ordering::Release);
+                slot.frames.store(
+                    u32::from(header.frames),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                slot.sample_count
+                    .store(count as u32, std::sync::atomic::Ordering::Relaxed);
+                slot.sequence
+                    .store(header.sequence, std::sync::atomic::Ordering::Relaxed);
+                slot.state
+                    .store(SLOT_READY, std::sync::atomic::Ordering::Release);
                 return Ok(());
             }
         }
@@ -413,16 +426,21 @@ impl SharedAudioRing {
             if sequence > expected_sequence {
                 continue;
             }
-            if slot.state.compare_exchange(
-                SLOT_READY,
-                SLOT_READING,
-                std::sync::atomic::Ordering::Acquire,
-                std::sync::atomic::Ordering::Relaxed,
-            ).is_err() {
+            if slot
+                .state
+                .compare_exchange(
+                    SLOT_READY,
+                    SLOT_READING,
+                    std::sync::atomic::Ordering::Acquire,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_err()
+            {
                 continue;
             }
             if sequence < expected_sequence {
-                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                slot.state
+                    .store(SLOT_FREE, std::sync::atomic::Ordering::Release);
                 continue;
             }
             let frames = slot.frames.load(std::sync::atomic::Ordering::Relaxed) as usize;
@@ -432,8 +450,12 @@ impl SharedAudioRing {
                 return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
             }
             if output.len() < count {
-                slot.state.store(SLOT_READY, std::sync::atomic::Ordering::Release);
-                return Err(RingError::OutputTooSmall { required: count, actual: output.len() });
+                slot.state
+                    .store(SLOT_READY, std::sync::atomic::Ordering::Release);
+                return Err(RingError::OutputTooSmall {
+                    required: count,
+                    actual: output.len(),
+                });
             }
             // SAFETY: this consumer owns the slot while its state is SLOT_READING.
             unsafe {
@@ -468,7 +490,10 @@ mod tests {
     #[test]
     fn control_frame_round_trips_and_is_bounded() {
         let frame = ControlFrame::new(Opcode::Load, 42, 7, b"clap:test".to_vec()).unwrap();
-        assert_eq!(ControlFrame::decode(&frame.encode().unwrap()).unwrap(), frame);
+        assert_eq!(
+            ControlFrame::decode(&frame.encode().unwrap()).unwrap(),
+            frame
+        );
         assert!(matches!(
             ControlFrame::new(Opcode::Load, 1, 1, vec![0; MAX_CONTROL_BYTES + 1]),
             Err(ProtocolError::PayloadTooLarge { .. })
@@ -477,7 +502,10 @@ mod tests {
 
     #[test]
     fn rejects_bad_header_and_declared_lengths() {
-        let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![]).unwrap().encode().unwrap();
+        let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![])
+            .unwrap()
+            .encode()
+            .unwrap();
         frame[0] = b'X';
         assert_eq!(ControlFrame::decode(&frame), Err(ProtocolError::BadMagic));
         let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![]).unwrap().encode().unwrap();
@@ -509,7 +537,11 @@ mod tests {
     fn shared_audio_ring_is_bounded_and_nonblocking() {
         let ring = SharedAudioRing::new();
         assert!(ring.is_valid());
-        let header = AudioHeader { sequence: 1, frames: 2, channels: 2 };
+        let header = AudioHeader {
+            sequence: 1,
+            frames: 2,
+            channels: 2,
+        };
         ring.push(header, &[0.1, 0.2, 0.3, 0.4]).unwrap();
         let mut output = [0.0; 4];
         assert_eq!(ring.pop(1, &mut output).unwrap(), Some(header));
