@@ -32,8 +32,12 @@ unsafe impl Sync for SharedRingMapping {}
 impl SharedRingMapping {
     /// Allocates and initializes a ring in Android shared memory.
     pub fn create(name: &str) -> io::Result<Self> {
-        let name = CString::new(name)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "shared-memory name contains NUL"))?;
+        let name = CString::new(name).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "shared-memory name contains NUL",
+            )
+        })?;
         let len = shared_audio_ring_bytes();
         // SAFETY: ASharedMemory_create copies the NUL-terminated name and returns an owned fd on success.
         let raw_fd = unsafe { ASharedMemory_create(name.as_ptr(), len) };
@@ -43,7 +47,8 @@ impl SharedRingMapping {
         // SAFETY: raw_fd was returned by ASharedMemory_create and is now uniquely owned.
         let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
         // SAFETY: the fd is valid and the requested protections are supported by Android shared memory.
-        if unsafe { ASharedMemory_setProt(fd.as_raw_fd(), libc::PROT_READ | libc::PROT_WRITE) } != 0 {
+        if unsafe { ASharedMemory_setProt(fd.as_raw_fd(), libc::PROT_READ | libc::PROT_WRITE) } != 0
+        {
             return Err(io::Error::last_os_error());
         }
         let ring = map_ring(fd.as_raw_fd(), len)?;
@@ -68,14 +73,20 @@ impl SharedRingMapping {
         let stat = unsafe { stat.assume_init() };
         let len = shared_audio_ring_bytes();
         if stat.st_size < len as libc::off_t {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "shared ring descriptor is too small"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "shared ring descriptor is too small",
+            ));
         }
         let ring = map_ring(fd.as_raw_fd(), len)?;
         // SAFETY: guaranteed by this function's caller contract; validation checks the fixed ABI marker.
         if !unsafe { ring.as_ref() }.is_valid() {
             // The mapping is unmapped by Drop only after construction, so unmap explicitly on this error path.
             unsafe { libc::munmap(ring.as_ptr().cast(), len) };
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "shared ring ABI marker is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "shared ring ABI marker is invalid",
+            ));
         }
         Ok(Self { fd, ring, len })
     }
