@@ -44,9 +44,9 @@ or wait for worker replies.
 
 ## Engine integration and remaining validation
 
-Android HUPB Native (`Format::Native`) plugin creation now selects the remote `os_host::Plugin` adapter and worker
-session. Other Android formats, including CLAP and VST3, still use their existing in-process loaders; they are not yet
-routed through this worker adapter.
+Android CLAP, Android-built VST3 and HUPB Native plugin creation now select the remote `os_host::Plugin` adapter
+and worker session. The worker uses the same format-aware loader as the scanner, but creates and runs each plugin in the
+separate service process. VST2 remains unsupported on Android.
 
 The host detects a closed worker control socket and reports the plugin as stopped. Automatic worker restart, recovery of
 sounding notes, robust retry/queueing for dropped control events, sidechain transport, large/chunked state transfer,
