@@ -64,8 +64,6 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             if !plugin.set_param(command.id, command.value) {
                 reply(fd, &frame, Opcode::Error, b"unknown parameter id".to_vec())?;
-            } else {
-                reply(fd, &frame, Opcode::SetParameter, Vec::new())?;
             }
         }
         Opcode::NoteOn => {
