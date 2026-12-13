@@ -28,6 +28,22 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
+/// Writes native plugin-worker diagnostics through the Java logger into Downloads.
+#[cfg(target_os = "android")]
+fn log_plugin_worker(env: &mut jni::JNIEnv<'_>, level: &str, message: &str) {
+    if let (Ok(level), Ok(message)) = (env.new_string(level), env.new_string(message)) {
+        let _ = env.call_static_method(
+            "dev/daijro/honeydew/HoneydewDiagnostics",
+            "log",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                jni::objects::JValue::Object(level.as_ref()),
+                jni::objects::JValue::Object(message.as_ref()),
+            ],
+        );
+    }
+}
+
 /// Native entry point used by PluginWorkerService in its dedicated Android process.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
@@ -44,6 +60,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
     use std::os::fd::{FromRawFd, OwnedFd};
 
     if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
+        log_plugin_worker(&mut env, "ERROR", "Plugin worker received invalid file descriptors or sample rate");
         return -1;
     }
     // SAFETY: Java detached each descriptor and transferred sole ownership to this native entry point.
@@ -54,6 +71,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
         Ok(value) => value.to_string_lossy().into_owned(),
         Err(error) => {
             eprintln!("plugin worker: could not read plugin path: {error}");
+            log_plugin_worker(&mut env, "ERROR", &format!("Could not read plugin path: {error}"));
             return -1;
         }
     };
@@ -61,6 +79,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
         Ok(value) => value.to_string_lossy().into_owned(),
         Err(error) => {
             eprintln!("plugin worker: could not read plugin id: {error}");
+            log_plugin_worker(&mut env, "ERROR", &format!("Could not read plugin ID: {error}"));
             return -1;
         }
     };
@@ -68,9 +87,11 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
         Ok(value) => value.to_string_lossy().into_owned(),
         Err(error) => {
             eprintln!("plugin worker: could not read plugin format: {error}");
+            log_plugin_worker(&mut env, "ERROR", &format!("Could not read plugin format: {error}"));
             return -1;
         }
     };
+    log_plugin_worker(&mut env, "INFO", &format!("Loading plugin worker: format={format}, id={id}, path={path}, sample_rate={sample_rate}"));
     match crate::plugins::worker::run(
         control,
         input,
@@ -80,9 +101,13 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
         &format,
         sample_rate as u32,
     ) {
-        Ok(()) => 0,
+        Ok(()) => {
+            log_plugin_worker(&mut env, "INFO", &format!("Plugin worker finished cleanly: {id}"));
+            0
+        }
         Err(error) => {
             eprintln!("plugin worker: {error}");
+            log_plugin_worker(&mut env, "ERROR", &format!("Plugin worker failed for {id}: {error}"));
             -1
         }
     }
