@@ -8,7 +8,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
-use os_host::{Kind, Library, Plugin};
+use os_host::{Format, Kind, Library, Plugin};
 
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
@@ -16,7 +16,7 @@ use super::ipc::{
     MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand, WorkerParameterInfo,
     WorkerPluginInfo,
 };
-use super::native::NativeLibrary;
+use super::scan;
 
 fn send_frame(fd: i32, frame: ControlFrame) -> io::Result<()> {
     let bytes = frame
@@ -184,6 +184,7 @@ pub fn run(
     output: OwnedFd,
     plugin_path: &str,
     plugin_id: &str,
+    plugin_format: &str,
     sample_rate: u32,
 ) -> Result<(), String> {
     if sample_rate == 0 {
@@ -195,14 +196,19 @@ pub fn run(
         .map_err(|e| format!("map output audio ring: {e}"))?;
     let control_fd = std::os::fd::AsRawFd::as_raw_fd(&control);
 
-    let library = NativeLibrary::load(Path::new(plugin_path))?;
+    let format = Format::parse(plugin_format)
+        .ok_or_else(|| format!("unsupported Android plugin format: {plugin_format}"))?;
+    if !matches!(format, Format::Clap | Format::Vst3 | Format::Native) {
+        return Err(format!("Android worker does not support {}", format.as_str()));
+    }
+    let library = scan::load_file(Path::new(plugin_path), format)?;
     let descriptor = library
         .plugins()
         .iter()
         .find(|descriptor| descriptor.id == plugin_id)
         .ok_or_else(|| format!("plugin {plugin_id} is not in {}", plugin_path))?;
     let kind = descriptor.kind;
-    let shared = library.clone().create(plugin_id)?;
+    let shared = library.create(plugin_id)?;
     {
         let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
         if !plugin.activate(sample_rate) {
