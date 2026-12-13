@@ -2,7 +2,6 @@ package dev.daijro.honeydew;
 
 import android.app.Service;
 import android.content.Intent;
-import android.os.Binder;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 
@@ -22,7 +21,6 @@ public final class PluginWorkerService extends Service {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final WorkerBinder binder = new WorkerBinder();
 
     private static native int runWorker(
             int controlFd,
@@ -32,82 +30,93 @@ public final class PluginWorkerService extends Service {
             String pluginId,
             int sampleRate);
 
-    public final class WorkerBinder extends Binder {
-        /**
-         * Transfers ownership of the three descriptors to the worker thread.
-         * The control descriptor must be one end of a SOCK_SEQPACKET socket pair.
-         */
-        public void start(
-                ParcelFileDescriptor control,
-                ParcelFileDescriptor inputRing,
-                ParcelFileDescriptor outputRing,
-                String pluginPath,
-                String pluginId,
-                int sampleRate) throws IOException {
-            if (control == null || inputRing == null || outputRing == null
-                    || pluginPath == null || pluginPath.isEmpty()
-                    || pluginId == null || pluginId.isEmpty()
-                    || sampleRate <= 0) {
-                throw new IllegalArgumentException("Invalid plugin worker configuration");
-            }
-            if (!running.compareAndSet(false, true)) {
-                throw new IllegalStateException("Plugin worker is already running");
-            }
-
-            int controlFd = -1;
-            int inputFd = -1;
-            int outputFd = -1;
-            try {
-                controlFd = control.detachFd();
-                inputFd = inputRing.detachFd();
-                outputFd = outputRing.detachFd();
-            } catch (RuntimeException error) {
-                closeFd(controlFd);
-                closeFd(inputFd);
-                closeFd(outputFd);
-                running.set(false);
-                throw error;
-            }
-
-            final int c = controlFd;
-            final int in = inputFd;
-            final int out = outputFd;
-            try {
-                worker.execute(() -> {
-                    try {
-                        runWorker(c, in, out, pluginPath, pluginId, sampleRate);
-                    } finally {
-                        running.set(false);
-                        stopSelf();
-                    }
-                });
-            } catch (RuntimeException error) {
-                closeFd(c);
-                closeFd(in);
-                closeFd(out);
-                running.set(false);
-                throw error;
-            }
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        Object controlValue = intent.getParcelableExtra("control");
+        Object inputValue = intent.getParcelableExtra("input");
+        Object outputValue = intent.getParcelableExtra("output");
+        if (!(controlValue instanceof ParcelFileDescriptor)
+                || !(inputValue instanceof ParcelFileDescriptor)
+                || !(outputValue instanceof ParcelFileDescriptor)) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        ParcelFileDescriptor control = (ParcelFileDescriptor) controlValue;
+        ParcelFileDescriptor input = (ParcelFileDescriptor) inputValue;
+        ParcelFileDescriptor output = (ParcelFileDescriptor) outputValue;
+        String path = intent.getStringExtra("pluginPath");
+        String id = intent.getStringExtra("pluginId");
+        int rate = intent.getIntExtra("sampleRate", 0);
+        if (path == null || path.isEmpty() || id == null || id.isEmpty() || rate <= 0
+                || !running.compareAndSet(false, true)) {
+            close(control);
+            close(input);
+            close(output);
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
 
-        public boolean isRunning() {
-            return running.get();
+        final int controlFd;
+        final int inputFd;
+        final int outputFd;
+        try {
+            controlFd = control.detachFd();
+            inputFd = input.detachFd();
+            outputFd = output.detachFd();
+        } catch (RuntimeException error) {
+            close(control);
+            close(input);
+            close(output);
+            running.set(false);
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+
+        try {
+            worker.execute(() -> {
+                try {
+                    runWorker(controlFd, inputFd, outputFd, path, id, rate);
+                } finally {
+                    closeFd(controlFd);
+                    closeFd(inputFd);
+                    closeFd(outputFd);
+                    running.set(false);
+                    stopSelf(startId);
+                }
+            });
+        } catch (RuntimeException error) {
+            closeFd(controlFd);
+            closeFd(inputFd);
+            closeFd(outputFd);
+            running.set(false);
+            stopSelf(startId);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private static void close(ParcelFileDescriptor descriptor) {
+        if (descriptor != null) {
+            try {
+                descriptor.close();
+            } catch (IOException ignored) {
+                // Best-effort cleanup.
+            }
         }
     }
 
     private static void closeFd(int fd) {
         if (fd >= 0) {
-            try {
-                ParcelFileDescriptor.adoptFd(fd).close();
-            } catch (IOException ignored) {
-                // Best-effort cleanup on a failed descriptor transfer.
-            }
+            close(ParcelFileDescriptor.adoptFd(fd));
         }
     }
 
     @Override
     public IBinder onBind(Intent intent) {
-        return binder;
+        return null;
     }
 
     @Override
