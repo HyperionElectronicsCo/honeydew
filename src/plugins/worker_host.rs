@@ -85,7 +85,8 @@ impl WorkerSession {
             request_id: AtomicU64::new(1),
             metadata: None,
         };
-        session.metadata = Some(session.handshake()?);
+        let metadata = session.handshake()?;
+        session.metadata = Some(metadata);
         Ok(session)
     }
 
