@@ -50,5 +50,6 @@ separate service process. VST2 remains unsupported on Android.
 
 The host detects a closed worker control socket and reports the plugin as stopped. Automatic worker restart, recovery of
 sounding notes, robust retry/queueing for dropped control events, sidechain transport, large/chunked state transfer,
-and physical-device crash/recovery/audio tests remain outstanding. This is process fault containment, not proof of
+and physical-device crash/recovery/audio tests remain outstanding. A real Android VST3 bundle must still be installed,
+scanned, instantiated, parameter-edited and auditioned on the target device to verify end-to-end compatibility. This is process fault containment, not proof of
 real-time performance or a security boundary.
