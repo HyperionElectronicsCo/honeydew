@@ -462,7 +462,8 @@ impl SharedAudioRing {
             unsafe {
                 output[..count].copy_from_slice(&(&*slot.samples.get())[..count]);
             }
-            slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+            slot.state
+                .store(SLOT_FREE, std::sync::atomic::Ordering::Release);
             return Ok(Some(AudioHeader {
                 sequence,
                 frames: frames as u16,
@@ -509,7 +510,10 @@ mod tests {
             .unwrap();
         frame[0] = b'X';
         assert_eq!(ControlFrame::decode(&frame), Err(ProtocolError::BadMagic));
-        let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![]).unwrap().encode().unwrap();
+        let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![])
+            .unwrap()
+            .encode()
+            .unwrap();
         frame[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(matches!(
             ControlFrame::decode(&frame),
