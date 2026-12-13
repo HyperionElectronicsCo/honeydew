@@ -208,7 +208,7 @@ pub fn run(
         .find(|descriptor| descriptor.id == plugin_id)
         .ok_or_else(|| format!("plugin {plugin_id} is not in {}", plugin_path))?;
     let kind = descriptor.kind;
-    let shared = library.create(plugin_id)?;
+    let shared = library.clone().create(plugin_id)?;
     {
         let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
         if !plugin.activate(sample_rate) {
