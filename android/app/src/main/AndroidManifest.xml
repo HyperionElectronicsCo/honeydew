@@ -33,11 +33,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Separate process contains fatal native plugin faults. -->
-        <service
-            android:name="dev.daijro.honeydew.PluginWorkerService"
-            android:process=":plugin_worker"
-            android:exported="false" />
         <!-- The user folder in the system Files app and every app's document picker (HoneydewDocuments). -->
         <provider
             android:name="dev.daijro.honeydew.HoneydewDocuments"

@@ -7,8 +7,6 @@
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::thread;
-use std::time::Duration;
 
 use os_engine::{HostedEffect, Instrument};
 use os_host::{Kind, Library, Plugin};
@@ -163,7 +161,7 @@ pub fn run(
         .find(|descriptor| descriptor.id == plugin_id)
         .ok_or_else(|| format!("plugin {plugin_id} is not in {}", plugin_path))?;
     let kind = descriptor.kind;
-    let shared = library.create(plugin_id)?;
+    let shared = library.clone().create(plugin_id)?;
     {
         let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
         if !plugin.activate(sample_rate) {
@@ -274,7 +272,6 @@ pub fn run(
     drop(output);
     drop(input);
     drop(control);
-    thread::sleep(Duration::from_millis(1));
     Ok(())
 }
 

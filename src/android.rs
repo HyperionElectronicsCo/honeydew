@@ -1,7 +1,6 @@
 //! Android's NativeActivity entry point and access to app-private storage and APK assets.
 
 use std::ffi::CString;
-use std::os::fd::FromRawFd;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -14,43 +13,6 @@ use crate::recording::input::{InputRing, Mic};
 
 static ACTIVITY: Mutex<Option<AndroidApp>> = Mutex::new(None);
 static DISPLAY_DPI: AtomicU32 = AtomicU32::new(0);
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    control_fd: jni::sys::jint,
-    input_fd: jni::sys::jint,
-    output_fd: jni::sys::jint,
-    plugin_path: jni::objects::JString<'_>,
-    plugin_id: jni::objects::JString<'_>,
-    sample_rate: jni::sys::jint,
-) -> jni::sys::jint {
-    let path = match env.get_string(&plugin_path) {
-        Ok(value) => String::from(value),
-        Err(error) => { eprintln!("plugin worker: plugin path: {error}"); return -1; }
-    };
-    let id = match env.get_string(&plugin_id) {
-        Ok(value) => String::from(value),
-        Err(error) => { eprintln!("plugin worker: plugin id: {error}"); return -1; }
-    };
-    if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
-        eprintln!("plugin worker: invalid startup arguments");
-        return -1;
-    }
-    // SAFETY: Java detached these descriptors and transferred exclusive ownership to this native call.
-    let control = unsafe { std::os::fd::OwnedFd::from_raw_fd(control_fd) };
-    // SAFETY: Java detached these descriptors and transferred exclusive ownership to this native call.
-    let input = unsafe { std::os::fd::OwnedFd::from_raw_fd(input_fd) };
-    // SAFETY: Java detached these descriptors and transferred exclusive ownership to this native call.
-    let output = unsafe { std::os::fd::OwnedFd::from_raw_fd(output_fd) };
-    match crate::plugins::worker::run(control, input, output, &path, &id, sample_rate as u32) {
-        Ok(()) => 0,
-        Err(error) => { eprintln!("plugin worker: {error}"); -1 }
-    }
-}
-
-
 
 /// The Activity refreshes physical density at creation and configuration changes; zero means unavailable.
 pub fn display_dpi() -> f32 {

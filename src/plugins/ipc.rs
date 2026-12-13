@@ -32,8 +32,6 @@ pub enum Opcode {
     Process = 8,
     Stop = 9,
     Error = 10,
-    NoteOn = 11,
-    NoteOff = 12,
 }
 
 impl TryFrom<u16> for Opcode {
@@ -51,8 +49,6 @@ impl TryFrom<u16> for Opcode {
             8 => Ok(Self::Process),
             9 => Ok(Self::Stop),
             10 => Ok(Self::Error),
-            11 => Ok(Self::NoteOn),
-            12 => Ok(Self::NoteOff),
             _ => Err(ProtocolError::UnknownOpcode(value)),
         }
     }

@@ -72,14 +72,22 @@ public final class PluginWorkerService extends Service {
             final int c = controlFd;
             final int in = inputFd;
             final int out = outputFd;
-            worker.execute(() -> {
-                try {
-                    runWorker(c, in, out, pluginPath, pluginId, sampleRate);
-                } finally {
-                    running.set(false);
-                    stopSelf();
-                }
-            });
+            try {
+                worker.execute(() -> {
+                    try {
+                        runWorker(c, in, out, pluginPath, pluginId, sampleRate);
+                    } finally {
+                        running.set(false);
+                        stopSelf();
+                    }
+                });
+            } catch (RuntimeException error) {
+                closeFd(c);
+                closeFd(in);
+                closeFd(out);
+                running.set(false);
+                throw error;
+            }
         }
 
         public boolean isRunning() {
