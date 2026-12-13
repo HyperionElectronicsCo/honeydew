@@ -37,7 +37,7 @@ pub enum Opcode {
 impl TryFrom<u16> for Opcode {
     type Error = ProtocolError;
 
-    fn try_from(value: u16) -> Result<Self, Self::Error> {
+    fn try_from(value: u16) -> Result<Self, ProtocolError> {
         match value {
             1 => Ok(Self::Hello),
             2 => Ok(Self::HelloAck),
@@ -225,7 +225,7 @@ pub fn encode_audio(header: AudioHeader, samples: &[f32]) -> Result<Vec<u8>, Pro
             actual: samples.len(),
         });
     }
-    let mut out = Vec::with_capacity(AUDIO_HEADER_BYTES + samples.len() * size_of::<f32>());
+    let mut out = Vec::with_capacity(AUDIO_HEADER_BYTES + std::mem::size_of_val(samples));
     out.extend_from_slice(&AUDIO_MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&header.frames.to_le_bytes());
