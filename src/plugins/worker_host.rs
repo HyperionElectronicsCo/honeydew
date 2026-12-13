@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
     AUDIO_CHANNELS, AudioHeader, ControlFrame, HEADER_BYTES, Header, MAX_AUDIO_FRAMES,
-    MAX_AUDIO_PACKET_BYTES, MAX_AUDIO_SAMPLES, MAX_PACKET_BYTES, NoteCommand, Opcode,
-    ParameterCommand, WorkerPluginInfo, MAX_CONTROL_BYTES,
+    MAX_AUDIO_PACKET_BYTES, MAX_AUDIO_SAMPLES, MAX_CONTROL_BYTES, MAX_PACKET_BYTES, NoteCommand,
+    Opcode, ParameterCommand, WorkerPluginInfo,
 };
 
 /// A worker process and the two shared-memory rings connecting it to the audio host.
