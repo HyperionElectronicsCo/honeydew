@@ -681,6 +681,44 @@ fn with_activity_unlocked(
     result
 }
 
+/// Starts the dedicated plugin service and duplicates the supplied descriptors into Android ParcelFileDescriptors.
+#[cfg(target_os = "android")]
+pub(crate) fn start_plugin_worker(
+    control_fd: i32,
+    input_fd: i32,
+    output_fd: i32,
+    plugin_path: &str,
+    plugin_id: &str,
+    sample_rate: u32,
+) -> Result<(), String> {
+    let mut started = false;
+    with_activity_unlocked(|env, activity| {
+        let path = env.auto_local(env.new_string(plugin_path)?);
+        let id = env.auto_local(env.new_string(plugin_id)?);
+        started = env
+            .call_method(
+                activity,
+                "startPluginWorker",
+                "(IIILjava/lang/String;Ljava/lang/String;I)Z",
+                &[
+                    jni::objects::JValue::Int(control_fd),
+                    jni::objects::JValue::Int(input_fd),
+                    jni::objects::JValue::Int(output_fd),
+                    jni::objects::JValue::Object(path.as_ref()),
+                    jni::objects::JValue::Object(id.as_ref()),
+                    jni::objects::JValue::Int(sample_rate as i32),
+                ],
+            )?
+            .z()?;
+        Ok(())
+    })?;
+    if started {
+        Ok(())
+    } else {
+        Err("Android refused to start the plugin worker service".into())
+    }
+}
+
 /// Runs a JNI call while the matching Activity remains alive.
 pub fn with_activity(
     f: impl FnOnce(&mut jni::JNIEnv<'_>, &jni::objects::JObject<'_>) -> jni::errors::Result<()>,
