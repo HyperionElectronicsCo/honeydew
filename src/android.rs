@@ -551,6 +551,45 @@ pub fn take_library_folder() -> Option<Result<String, String>> {
     LIBRARY_FOLDER.lock().ok()?.take()
 }
 
+/// Result from the separate Android plugin-folder picker.
+static PLUGIN_FOLDER: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+
+/// Opens Android's system folder picker for an external plugin directory.
+pub fn pick_plugin_folder() {
+    let opened = with_activity(|env, activity| {
+        env.call_method(activity, "openPluginFolder", "()V", &[])
+            .map(drop)
+    });
+    if let Err(error) = opened {
+        if let Ok(mut held) = PLUGIN_FOLDER.lock() {
+            *held = Some(Err(error));
+        }
+    }
+}
+
+/// Takes the result of the most recent external plugin folder pick.
+pub fn take_plugin_folder() -> Option<Result<String, String>> {
+    PLUGIN_FOLDER.lock().ok()?.take()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onPluginFolderPicked(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    path: jni::objects::JString<'_>,
+    error: jni::objects::JString<'_>,
+) {
+    let picked = match (text(&mut env, &path), text(&mut env, &error)) {
+        (Some(path), _) => Ok(path),
+        (None, Some(error)) => Err(error),
+        (None, None) => return,
+    };
+    if let Ok(mut held) = PLUGIN_FOLDER.lock() {
+        *held = Some(picked);
+    }
+}
+
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLibraryFolderPicked(
     mut env: jni::JNIEnv<'_>,

@@ -37,6 +37,13 @@ const WORKERS: usize = 4;
 /// How deep below a search folder plugin files are looked for.
 const MAX_DEPTH: u32 = 8;
 
+#[cfg(target_os = "android")]
+const STAGE_MARKER: &str = ".honeydew-plugin-stage";
+#[cfg(target_os = "android")]
+static STAGE_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(target_os = "android")]
+static STAGE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
 /// The folders searched by default: the standard VST3, CLAP and VST2 folders of the platform, and on Linux the
 /// folders yabridge (and its fork vstbridge) put their bridged Windows plugins in, `~/.vst3/yabridge`,
 /// `~/.vst/yabridge` and `~/.clap/yabridge`. Each is searched for every format.
@@ -516,8 +523,178 @@ fn parse(line: &str) -> Scanned {
     Scanned::failed(status, error)
 }
 
+/// Copies a plugin file or bundle while preserving its directory structure. Symlinks are rejected so
+/// an external plugin cannot redirect the staging copy outside the selected bundle.
+fn copy_plugin_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "plugin bundle contains a symbolic link",
+        ));
+    }
+    if metadata.is_dir() {
+        std::fs::create_dir_all(destination)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            copy_plugin_tree(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if metadata.is_file() {
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(source, destination).map(|_| ())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "unsupported plugin bundle entry",
+        ))
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_plugin_module(path: &Path, format: Format) -> Result<PathBuf, String> {
+    match format {
+        Format::Clap => Ok(os_clap::module_file(path)),
+        Format::Vst3 => Ok(os_vst3::module_file(path)),
+        Format::Native => Ok(path.to_path_buf()),
+        _ => Err(format!("Android cannot stage {} plugins", format.as_str())),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn make_android_plugin_code_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("{}: cannot inspect staged plugin: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Err(format!(
+            "{}: plugin bundle contains a symbolic link",
+            path.display()
+        ));
+    }
+    if metadata.is_dir() {
+        for entry in std::fs::read_dir(path)
+            .map_err(|error| format!("{}: cannot read staged bundle: {error}", path.display()))?
+        {
+            let entry = entry.map_err(|error| error.to_string())?;
+            make_android_plugin_code_executable(&entry.path())?;
+        }
+    } else if metadata.is_file()
+        && path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "so" | "clap"))
+    {
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions)
+            .map_err(|error| format!("{}: cannot set plugin module permissions: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Copies external Android plugins into Honeydew's private data directory before dlopen. The marker lets the
+/// worker process recognise the staged path without needing an Activity/JNI context of its own.
+#[cfg(target_os = "android")]
+pub(super) fn stage_android_plugin(path: &Path, format: Format) -> Result<PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+
+    let source = std::fs::canonicalize(path)
+        .map_err(|error| format!("{}: cannot resolve plugin path: {error}", path.display()))?;
+    let already_staged = source.ancestors().any(|ancestor| {
+        std::fs::read_to_string(ancestor.join(STAGE_MARKER))
+            .is_ok_and(|marker| marker == "Honeydew Android plugin stage v1")
+    });
+    if already_staged {
+        make_android_plugin_code_executable(&source)?;
+        return Ok(source);
+    }
+
+    let app_data = crate::ui::main_menu::app_data_dir()
+        .ok_or_else(|| "Honeydew's internal plugin staging directory is unavailable".to_string())?;
+    std::fs::create_dir_all(&app_data)
+        .map_err(|error| format!("{}: cannot create app data directory: {error}", app_data.display()))?;
+    let app_data = std::fs::canonicalize(&app_data).unwrap_or(app_data);
+    let module = android_plugin_module(&source, format)?;
+    let module_metadata = std::fs::metadata(&module)
+        .map_err(|error| format!("{}: cannot read plugin module: {error}", module.display()))?;
+    if !module_metadata.is_file() {
+        return Err(format!("{}: plugin module is not a file", module.display()));
+    }
+    let modified = module_metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    format.as_str().hash(&mut hasher);
+    module_metadata.len().hash(&mut hasher);
+    modified.hash(&mut hasher);
+
+    let staging_root = app_data.join("plugins").join("staged");
+    let version_dir = staging_root.join(format!("{:016x}", hasher.finish()));
+    let name = source
+        .file_name()
+        .ok_or_else(|| format!("{}: plugin path has no file name", source.display()))?;
+    let target = version_dir.join(name);
+    let _lock = STAGE_LOCK
+        .lock()
+        .map_err(|error| format!("plugin staging lock is poisoned: {error}"))?;
+    if !target.exists() {
+        std::fs::create_dir_all(&staging_root)
+            .map_err(|error| format!("{}: cannot create plugin staging folder: {error}", staging_root.display()))?;
+        if version_dir.exists() {
+            std::fs::remove_dir_all(&version_dir)
+                .map_err(|error| format!("{}: cannot replace stale staged plugin: {error}", version_dir.display()))?;
+        }
+        let temporary = staging_root.join(format!(
+            ".stage-{}-{}",
+            std::process::id(),
+            STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        if temporary.exists() {
+            std::fs::remove_dir_all(&temporary)
+                .map_err(|error| format!("{}: cannot clear temporary stage: {error}", temporary.display()))?;
+        }
+        std::fs::create_dir_all(&temporary)
+            .map_err(|error| format!("{}: cannot create temporary stage: {error}", temporary.display()))?;
+        std::fs::write(
+            temporary.join(STAGE_MARKER),
+            "Honeydew Android plugin stage v1",
+        )
+        .map_err(|error| format!("{}: cannot mark plugin stage: {error}", temporary.display()))?;
+        if let Err(error) = copy_plugin_tree(&source, &temporary.join(name)) {
+            let _ = std::fs::remove_dir_all(&temporary);
+            return Err(format!("{}: cannot stage plugin bundle: {error}", source.display()));
+        }
+        if let Err(error) = std::fs::rename(&temporary, &version_dir) {
+            if target.exists() {
+                let _ = std::fs::remove_dir_all(&temporary);
+            } else {
+                let _ = std::fs::remove_dir_all(&temporary);
+                return Err(format!("{}: cannot publish staged plugin: {error}", target.display()));
+            }
+        }
+    }
+    make_android_plugin_code_executable(&target)?;
+    let staged_module = android_plugin_module(&target, format)?;
+    if !staged_module.is_file() {
+        return Err(format!("{}: staged plugin module is missing", staged_module.display()));
+    }
+    Ok(target)
+}
+
 /// Loads plugin file `path` of `format` under the crash guard.
 pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
+    #[cfg(target_os = "android")]
+    let staged_path = stage_android_plugin(path, format)?;
+    #[cfg(target_os = "android")]
+    let path = staged_path.as_path();
+
     let load = || -> Result<Arc<dyn Library>, String> {
         match format {
             Format::Clap => os_clap::Library::load(path).map(|l| l as Arc<dyn Library>),
@@ -627,6 +804,36 @@ mod tests {
             1
         );
         assert!(found.iter().all(|plugin| plugin.format == Format::Vst3));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copies_nested_vst3_bundle_without_flattening_its_contents() {
+        let root = std::env::temp_dir().join(format!(
+            "honeydew-plugin-copy-{}-{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let source = root.join("source/IndigenousOrchestra_OBCT.vst3");
+        let module = source.join("Contents/aarch64-android/IndigenousOrchestra_OBCT.so");
+        let resources = source.join("Contents/Resources/moduleinfo.json");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(resources.parent().unwrap()).unwrap();
+        std::fs::write(&module, b"test android module").unwrap();
+        std::fs::write(&resources, b"{}").unwrap();
+
+        let target = root.join("staged/IndigenousOrchestra_OBCT.vst3");
+        copy_plugin_tree(&source, &target).unwrap();
+        assert_eq!(
+            std::fs::read(target.join("Contents/aarch64-android/IndigenousOrchestra_OBCT.so"))
+                .unwrap(),
+            b"test android module"
+        );
+        assert_eq!(
+            std::fs::read(target.join("Contents/Resources/moduleinfo.json")).unwrap(),
+            b"{}"
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }

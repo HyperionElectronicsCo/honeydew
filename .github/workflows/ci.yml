@@ -50,6 +50,7 @@ jobs:
 
   android-arm64-release-compile:
     name: Compile Android ARM64 release APK
+    needs: quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -102,10 +103,16 @@ jobs:
           test -n "$bundle"
           module="$bundle/Contents/aarch64-android/IndigenousOrchestra_OBCT.so"
           test -s "$module"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
           llvm_readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          "$llvm_readelf" -h "$module" | grep -q 'Machine:.*AArch64'
-          "$llvm_readelf" --dyn-syms --wide "$module" | grep -q 'GetPluginFactory'
+          header=$("$llvm_readelf" -h "$module")
+          printf '%s\n' "$header" | grep -q 'Class:.*ELF64'
+          printf '%s\n' "$header" | grep -q 'Machine:.*AArch64'
+          symbols=$("$llvm_readelf" --dyn-syms --wide "$module")
+          printf '%s\n' "$symbols" | grep -q 'GetPluginFactory'
+          printf '%s\n' "$symbols" | grep -q 'ModuleEntry'
           needed=$("$llvm_readelf" -d "$module" | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')
+          test -n "$needed"
           if printf '%s\n' "$needed" | grep -Ev '^(libc|libm|libdl)\.so$'; then
             echo "::error::The test VST3 has a dependency outside Android's supported system libraries."
             exit 1

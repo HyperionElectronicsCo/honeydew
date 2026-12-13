@@ -331,7 +331,7 @@ pub fn show(
             false => sounds_download_question(),
         });
     }
-    plugin_folders(settings.take_plugin_action(), app.settings);
+    nav = plugin_folders(settings.take_plugin_action(), app.settings).or(nav);
     nav = nav.or(library_folders(settings.take_library_tap(), app));
     let action = action.or(answered);
     *tab = state.menu.tab;
@@ -514,19 +514,63 @@ fn message(tag: &'static str, lines: Vec<String>, yes: &str, no: &str) -> Nav {
     })
 }
 
-/// A plugin row's tap in SETTINGS: `Add folder` picks a folder (the system's dialog) and scans it; `Rescan` scans every
-/// plugin file again; forgotten folders scan again without them.
+/// A plugin row's tap in SETTINGS. Android uses All files access and its folder picker so plugins can live
+/// outside Honeydew's private data directory; desktop uses the native folder dialog.
 fn plugin_folders(
     action: Option<crate::ui::settings_tab::PluginAction>,
     settings: &mut crate::settings::Settings,
-) {
+) -> Option<Nav> {
     use crate::ui::settings_tab::PluginAction;
-    let Some(action) = action else { return };
+
+    let mut nav = None;
+    #[cfg(target_os = "android")]
+    let mut picked_folder = false;
+    #[cfg(target_os = "android")]
+    if let Some(picked) = crate::android::take_plugin_folder() {
+        match picked {
+            Ok(path) => {
+                let folder = PathBuf::from(&path);
+                if !folder.is_absolute() || !folder.is_dir() {
+                    nav = Some(Nav::Open(Overlay::Message {
+                        tag: "main_menu_plugins",
+                        lines: vec![format!(
+                            "The selected plugin folder is not accessible: {path}"
+                        )],
+                        confirm: None,
+                        extra: None,
+                    }));
+                } else {
+                    let folder = folder.canonicalize().unwrap_or(folder);
+                    let path = folder.to_string_lossy().into_owned();
+                    if !settings.plugin_folders.contains(&path) {
+                        settings.plugin_folders.push(path);
+                        picked_folder = true;
+                    }
+                }
+            }
+            Err(error) => {
+                nav = Some(Nav::Open(Overlay::Message {
+                    tag: "main_menu_plugins",
+                    lines: vec![error],
+                    confirm: None,
+                    extra: None,
+                }));
+            }
+        }
+    }
+
+    let Some(action) = action else {
+        #[cfg(target_os = "android")]
+        if picked_folder {
+            crate::plugins::rescan_folders(&settings.plugin_folders, false);
+        }
+        return nav;
+    };
+
     let all = match action {
         PluginAction::Rescan => true,
         PluginAction::Forgot => false,
         PluginAction::AddFolder => {
-            // Android uses its native document picker; rfd is desktop-only.
             #[cfg(all(plugin_host, not(target_os = "android")))]
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 let dir = dir.display().to_string();
@@ -534,10 +578,17 @@ fn plugin_folders(
                     settings.plugin_folders.push(dir);
                 }
             }
+            #[cfg(target_os = "android")]
+            if crate::android::all_files_access() {
+                crate::android::pick_plugin_folder();
+            } else {
+                crate::android::ask_all_files_access();
+            }
             false
         }
     };
     crate::plugins::rescan_folders(&settings.plugin_folders, all);
+    nav
 }
 
 /// SETTINGS `Library folders` (Honeydew change, #144, #155, #165): what Android's tap and pick ask

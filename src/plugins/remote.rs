@@ -19,10 +19,10 @@ pub fn start(
     if descriptor.kind == Kind::Other {
         return Err("unsupported plugin kind".into());
     }
-    let path = descriptor
-        .path
+    let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
+    let path = staged_path
         .to_str()
-        .ok_or_else(|| "plugin path is not valid UTF-8".to_string())?;
+        .ok_or_else(|| "staged plugin path is not valid UTF-8".to_string())?;
     let session = WorkerSession::start(
         path,
         &descriptor.id,

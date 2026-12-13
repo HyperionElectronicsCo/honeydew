@@ -62,12 +62,14 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onLeaving();
     private static native void onBack();
     private static native void onLibraryFolderPicked(String path, String error);
+    private static native void onPluginFolderPicked(String path, String error);
 
     private static final int OPEN_DOCUMENT = 1;
     private static final int OPEN_FOLDER = 2;
     private static final int RECORD_AUDIO = 3;
     private static final int LIBRARY_FOLDER = 4;
     private static final int READ_STORAGE = 5;
+    private static final int PLUGIN_FOLDER = 6;
     private long openLimit;
     private AudioFocusRequest focus;
     private volatile boolean quitting;
@@ -401,6 +403,17 @@ public final class HoneydewActivity extends NativeActivity {
         });
     }
 
+    // Select a plugin folder independently of the sound-library folder picker.
+    public void openPluginFolder() {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PLUGIN_FOLDER);
+            } catch (RuntimeException error) {
+                onPluginFolderPicked(null, String.valueOf(error.getMessage()));
+            }
+        });
+    }
+
     // A picked folder's path on the phone, from its document id in the system's storage provider ("primary:Music" is
     // the shared storage's Music, "1234-ABCD:Loops" an SD card's Loops); null for another provider's folder.
     private static String storagePath(Uri tree) {
@@ -608,6 +621,14 @@ public final class HoneydewActivity extends NativeActivity {
             if (tree == null) onLibraryFolderPicked(null, null);
             else if (path == null) onLibraryFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
             else onLibraryFolderPicked(path, null);
+            return;
+        }
+        if (request == PLUGIN_FOLDER) {
+            Uri tree = result == RESULT_OK && data != null ? data.getData() : null;
+            String path = tree == null ? null : storagePath(tree);
+            if (tree == null) onPluginFolderPicked(null, null);
+            else if (path == null) onPluginFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
+            else onPluginFolderPicked(path, null);
             return;
         }
         if (request != OPEN_DOCUMENT && request != OPEN_FOLDER) {

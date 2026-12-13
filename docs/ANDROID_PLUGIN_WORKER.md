@@ -49,13 +49,24 @@ and worker session. The worker uses the same format-aware loader as the scanner,
 separate service process. VST2 remains unsupported on Android.
 
 Android's Settings tab also accepts plugin folders on shared storage and SD cards. The folder picker requires All files
-access because plugins are loaded by filesystem path; selected absolute paths are persisted in `pluginFolders` and
-recursively scanned beside the app-private plugin locations. VST3 bundles are discovered as a single bundle and
-overlapping search roots are deduplicated.
+access; selected absolute paths are persisted in `pluginFolders` and recursively scanned beside the app-private plugin
+locations. VST3 bundles are discovered as a single bundle and overlapping search roots are deduplicated.
 
-The Android CI can validate and publish the Indigenous Orchestra VST3 test bundle from the
-`IndigenousOrchestra_OBCT` repository. Configure the Honeydew Actions secret `OBCT_ARTIFACT_TOKEN` with a
-fine-grained token granting **Actions: Read** on that repository. The CI checks the bundle's
+Before loading, an external VST3/CLAP bundle or Native `.so` is copied intact into the app-private
+`Honeydew/plugins/staged` directory. Android shared-storage mounts commonly use `noexec`, so loading the module
+directly from a Downloads or SD-card path is not reliable. The staged copy preserves bundle resources and marks native
+modules executable. A small marker lets the worker process recognise the staged path without needing an Activity/JNI
+context of its own.
+
+The initial Android scan still loads candidates in the main process on a background thread; process isolation applies
+to instantiated playback plugins, not discovery. A plugin that crashes during scanning can still terminate the app.
+The worker process contains faults after an instance has been launched.
+
+The current Indigenous Orchestra Android VST3 source artifact is
+[available from its build run](https://github.com/HyperionElectronicsCo/IndigenousOrchestra_OBCT/actions/runs/49137604049/artifacts/16685787781).
+The Android CI can validate and publish that test bundle from the `IndigenousOrchestra_OBCT` repository. Configure
+the Honeydew Actions secret `OBCT_ARTIFACT_TOKEN` with a fine-grained token granting **Actions: Read** on that
+repository. The CI checks the bundle's
 `Contents/aarch64-android` module, AArch64 ELF header, `GetPluginFactory` export and Android system-library
 dependencies, then uploads a separate `indigenous-orchestra-android-vst3-test` artifact. Without the secret,
 the fixture step warns and skips; it does not fail the APK build or claim the VST3 was tested.
