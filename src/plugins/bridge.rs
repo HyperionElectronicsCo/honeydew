@@ -72,14 +72,19 @@ pub struct ConversionPlan {
 
 /// Infer a format from common plugin file and bundle suffixes.
 pub fn detect_format(path: &Path) -> PluginFormat {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if name.ends_with(".clap") || name.ends_with(".clap.so") {
         PluginFormat::Clap
     } else if name.ends_with(".vst3") || name.ends_with(".vst3.so") {
         PluginFormat::Vst3
     } else if name.ends_with(".vst") || name.ends_with(".dll") {
         PluginFormat::Vst2
-    } else if name.ends_with(".hplug") || name.ends_with(".android-plugin") || name.ends_with(".so") {
+    } else if name.ends_with(".hplug") || name.ends_with(".android-plugin") || name.ends_with(".so")
+    {
         PluginFormat::AndroidNative
     } else {
         PluginFormat::Unknown
@@ -148,7 +153,13 @@ pub fn inspect(path: &Path) -> Result<PluginArtifact, std::io::Error> {
             "The binary architecture is not supported by this Android ARM64 build.".into(),
         ),
     };
-    Ok(PluginArtifact { path: path.to_owned(), format, abi, compatibility, explanation })
+    Ok(PluginArtifact {
+        path: path.to_owned(),
+        format,
+        abi,
+        compatibility,
+        explanation,
+    })
 }
 
 /// Android's private plugin locations. The caller supplies its app-private files directory;
@@ -160,7 +171,10 @@ pub fn android_plugin_dirs(files_dir: &Path) -> Vec<PathBuf> {
 
 /// Produce a conservative source-to-Android conversion plan.
 pub fn conversion_plan(source: SourceKind, format: PluginFormat) -> ConversionPlan {
-    let can_attempt = matches!(source, SourceKind::Rust | SourceKind::CMake | SourceKind::AndroidNdk);
+    let can_attempt = matches!(
+        source,
+        SourceKind::Rust | SourceKind::CMake | SourceKind::AndroidNdk
+    );
     let mut steps = vec![
         "Inspect source license and confirm redistribution/porting rights.",
         "Inventory platform APIs, linked libraries and CPU-specific code.",
@@ -208,7 +222,10 @@ mod tests {
     fn detects_formats_without_loading_code() {
         assert_eq!(detect_format(Path::new("synth.clap")), PluginFormat::Clap);
         assert_eq!(detect_format(Path::new("legacy.vst3")), PluginFormat::Vst3);
-        assert_eq!(detect_format(Path::new("effect.so")), PluginFormat::AndroidNative);
+        assert_eq!(
+            detect_format(Path::new("effect.so")),
+            PluginFormat::AndroidNative
+        );
         assert_eq!(detect_format(Path::new("legacy.dll")), PluginFormat::Vst2);
     }
 
