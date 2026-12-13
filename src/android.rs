@@ -28,7 +28,6 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
-
 /// Native entry point used by PluginWorkerService in its dedicated Android process.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
@@ -41,8 +40,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
     plugin_id: jni::objects::JString<'_>,
     sample_rate: jni::sys::jint,
 ) -> jni::sys::jint {
-    use std::os::fd::OwnedFd;
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{FromRawFd, OwnedFd};
 
     if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
         return -1;
