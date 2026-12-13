@@ -1,4 +1,4 @@
-# Android HUPB worker process
+# Android plugin worker process
 
 ## Process boundary
 
