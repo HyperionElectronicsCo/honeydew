@@ -48,7 +48,8 @@ pub fn start(
     if !plugin.activate(sample_rate) {
         return Err(format!("{} could not start in the plugin worker", descriptor.name));
     }
-    Ok(Arc::new(Mutex::new(plugin)))
+    let shared: SharedPlugin = Arc::new(Mutex::new(plugin));
+    Ok(shared)
 }
 
 struct RemotePlugin {
@@ -99,12 +100,27 @@ impl RemotePlugin {
         }
     }
 
+    /// Uses one bounded transport block at a time; late instrument output is silence and late effect output is dry.
     fn process_block(&mut self, left: &mut [f32], right: &mut [f32], effect: bool) {
         let frames = left.len().min(right.len());
+        for (left_chunk, right_chunk) in left[..frames]
+            .chunks_mut(MAX_AUDIO_FRAMES)
+            .zip(right[..frames].chunks_mut(MAX_AUDIO_FRAMES))
+        {
+            self.process_chunk(left_chunk, right_chunk, effect);
+        }
+        if !effect {
+            left[frames..].fill(0.0);
+            right[frames..].fill(0.0);
+        }
+    }
+
+    fn process_chunk(&mut self, left: &mut [f32], right: &mut [f32], effect: bool) {
+        let frames = left.len();
         if frames == 0 {
             return;
         }
-        if frames > MAX_AUDIO_FRAMES || !self.session.is_alive() {
+        if !self.session.is_alive() {
             if !effect {
                 left.fill(0.0);
                 right.fill(0.0);
