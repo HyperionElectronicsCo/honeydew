@@ -1,0 +1,223 @@
+//! Main-process owner for one Android plugin worker and its shared audio transport.
+
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::time::{Duration, Instant};
+
+use super::android_transport::SharedRingMapping;
+use super::ipc::{
+    AUDIO_CHANNELS, AudioHeader, ControlFrame, MAX_AUDIO_FRAMES, MAX_AUDIO_PACKET_BYTES,
+    MAX_AUDIO_SAMPLES, MAX_PACKET_BYTES, Opcode,
+};
+
+/// A worker process and the two shared-memory rings connecting it to the audio host.
+///
+/// The service runs under the app UID in Android's `:plugin_worker` process. This is process
+/// fault-containment, not a permission sandbox. The host owns all descriptors and mappings.
+pub struct WorkerSession {
+    control: OwnedFd,
+    input: SharedRingMapping,
+    output: SharedRingMapping,
+    next_sequence: u64,
+    request_id: u64,
+}
+
+impl WorkerSession {
+    /// Starts a worker and waits for its bounded protocol handshake.
+    pub fn start(
+        plugin_path: &str,
+        plugin_id: &str,
+        sample_rate: u32,
+    ) -> Result<Self, String> {
+        if plugin_path.is_empty() || plugin_id.is_empty() || sample_rate == 0 {
+            return Err("invalid plugin worker configuration".into());
+        }
+
+        let input = SharedRingMapping::create("honeydew-plugin-input")
+            .map_err(|e| format!("create input ring: {e}"))?;
+        let output = SharedRingMapping::create("honeydew-plugin-output")
+            .map_err(|e| format!("create output ring: {e}"))?;
+
+        let mut sockets = [-1_i32; 2];
+        // SOCK_SEQPACKET preserves one control frame per read; NONBLOCK keeps the render
+        // thread from ever waiting on a full or failed control channel.
+        let result = unsafe {
+            libc::socketpair(
+                libc::AF_UNIX,
+                libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+                0,
+                sockets.as_mut_ptr(),
+            )
+        };
+        if result != 0 {
+            return Err(format!("create worker socket pair: {}", io::Error::last_os_error()));
+        }
+        // SAFETY: socketpair returned two distinct, owned descriptors.
+        let control = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
+        let worker_control = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let worker_input = input
+            .duplicate_fd()
+            .map_err(|e| format!("duplicate input ring: {e}"))?;
+        let worker_output = output
+            .duplicate_fd()
+            .map_err(|e| format!("duplicate output ring: {e}"))?;
+
+        crate::android::start_plugin_worker(
+            worker_control.as_raw_fd(),
+            worker_input.as_raw_fd(),
+            worker_output.as_raw_fd(),
+            plugin_path,
+            plugin_id,
+            sample_rate,
+        )?;
+        // Java's ParcelFileDescriptor.fromFd duplicates each descriptor before the JNI call returns.
+        drop(worker_control);
+        drop(worker_input);
+        drop(worker_output);
+
+        let mut session = Self {
+            control,
+            input,
+            output,
+            next_sequence: 0,
+            request_id: 1,
+        };
+        session.handshake()?;
+        Ok(session)
+    }
+
+    fn handshake(&mut self) -> Result<(), String> {
+        let hello = ControlFrame::new(Opcode::Hello, self.request_id, 0, Vec::new())
+            .map_err(|e| format!("build worker handshake: {e}"))?;
+        self.send(&hello)?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut packet = [0_u8; MAX_PACKET_BYTES];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("plugin worker handshake timed out".into());
+            }
+            let timeout = remaining.as_millis().min(i32::MAX as u128) as i32;
+            let mut descriptor = libc::pollfd {
+                fd: self.control.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+            if ready < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(format!("wait for plugin worker: {error}"));
+            }
+            if ready == 0 {
+                continue;
+            }
+            if descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                return Err("plugin worker exited before handshake".into());
+            }
+            let count = unsafe {
+                libc::recv(
+                    self.control.as_raw_fd(),
+                    packet.as_mut_ptr().cast(),
+                    packet.len(),
+                    0,
+                )
+            };
+            if count < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted
+                {
+                    continue;
+                }
+                return Err(format!("read plugin worker handshake: {error}"));
+            }
+            if count == 0 {
+                return Err("plugin worker closed its control socket".into());
+            }
+            let response = ControlFrame::decode(&packet[..count as usize])
+                .map_err(|e| format!("invalid worker handshake: {e}"))?;
+            if response.header.opcode == Opcode::Error {
+                return Err(String::from_utf8_lossy(&response.payload).into_owned());
+            }
+            if response.header.opcode != Opcode::HelloAck
+                || response.header.request_id != self.request_id
+            {
+                return Err("plugin worker returned an unexpected handshake response".into());
+            }
+            self.request_id = self.request_id.wrapping_add(1);
+            return Ok(());
+        }
+    }
+
+    fn send(&self, frame: &ControlFrame) -> Result<(), String> {
+        let bytes = frame.encode().map_err(|e| format!("encode worker command: {e}"))?;
+        let sent = unsafe {
+            libc::send(
+                self.control.as_raw_fd(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+            )
+        };
+        if sent < 0 {
+            return Err(format!("send worker command: {}", io::Error::last_os_error()));
+        }
+        if sent as usize != bytes.len() {
+            return Err("short worker control packet".into());
+        }
+        Ok(())
+    }
+
+    /// Queues one stereo block without blocking or allocating. False means the ring was full.
+    pub fn submit_audio(&mut self, frames: usize, samples: &[f32]) -> bool {
+        if frames == 0 || frames > MAX_AUDIO_FRAMES || samples.len() != frames * AUDIO_CHANNELS {
+            return false;
+        }
+        let header = AudioHeader {
+            sequence: self.next_sequence,
+            frames: frames as u16,
+            channels: AUDIO_CHANNELS as u8,
+        };
+        if self.input.ring().push(header, samples).is_ok() {
+            self.next_sequence = self.next_sequence.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reads the result for a sequence into caller-owned storage.
+    pub fn receive_audio(&self, sequence: u64, samples: &mut [f32]) -> Option<AudioHeader> {
+        self.output.ring().pop(sequence, samples).ok().flatten()
+    }
+
+    /// Whether the worker's control socket remains connected.
+    pub fn is_alive(&self) -> bool {
+        let mut descriptor = libc::pollfd {
+            fd: self.control.as_raw_fd(),
+            events: 0,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+        ready >= 0 && descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0
+    }
+
+    /// Requests orderly shutdown. Closing the session also closes the socket, so a worker
+    /// that has already crashed is harmless here.
+    pub fn stop(&mut self) {
+        if let Ok(frame) = ControlFrame::new(Opcode::Stop, self.request_id, self.next_sequence, Vec::new()) {
+            let _ = self.send(&frame);
+        }
+    }
+
+    pub fn audio_capacity_samples() -> usize {
+        MAX_AUDIO_SAMPLES
+    }
+
+    pub fn max_packet_bytes() -> usize {
+        MAX_AUDIO_PACKET_BYTES
+    }
+}
