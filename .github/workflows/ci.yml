@@ -98,7 +98,7 @@ jobs:
           tools/android-dist.sh --release --arm64-only
           tools/android-dist.sh --release --base --arm64-only
       - name: Upload Android ARM64 CI APKs
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: honeydew-android-arm64-ci
           path: |
