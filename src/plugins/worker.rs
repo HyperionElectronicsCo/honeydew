@@ -13,22 +13,9 @@ use os_host::{Kind, Library, Plugin};
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
     AUDIO_CHANNELS, AudioHeader, ControlFrame, MAX_AUDIO_FRAMES, MAX_AUDIO_SAMPLES,
-    MAX_PACKET_BYTES, Opcode,
+    MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand,
 };
 use super::native::NativeLibrary;
-
-#[derive(serde::Deserialize)]
-struct ParameterCommand {
-    id: u32,
-    value: f64,
-}
-
-#[derive(serde::Deserialize)]
-struct NoteCommand {
-    offset: u32,
-    key: u8,
-    velocity: Option<f32>,
-}
 
 fn send_frame(fd: i32, frame: ControlFrame) -> io::Result<()> {
     let bytes = frame
@@ -73,39 +60,23 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
     match frame.header.opcode {
         Opcode::Hello => reply(fd, &frame, Opcode::HelloAck, Vec::new())?,
         Opcode::SetParameter => {
-            let command: ParameterCommand = serde_json::from_slice(&frame.payload)
+            let command = ParameterCommand::decode(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            if !command.value.is_finite() || !(0.0..=1.0).contains(&command.value) {
-                reply(
-                    fd,
-                    &frame,
-                    Opcode::Error,
-                    b"parameter value out of range".to_vec(),
-                )?;
-            } else if !plugin.set_param(command.id, command.value) {
+            if !plugin.set_param(command.id, command.value) {
                 reply(fd, &frame, Opcode::Error, b"unknown parameter id".to_vec())?;
             } else {
                 reply(fd, &frame, Opcode::SetParameter, Vec::new())?;
             }
         }
         Opcode::NoteOn => {
-            let command: NoteCommand = serde_json::from_slice(&frame.payload)
+            let command = NoteCommand::decode_note_on(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            let velocity = command.velocity.unwrap_or(1.0);
-            if command.key > 127 || !velocity.is_finite() {
-                reply(fd, &frame, Opcode::Error, b"invalid note-on".to_vec())?;
-            } else {
-                plugin.note_on(command.offset, command.key, velocity.clamp(0.0, 1.0));
-            }
+            plugin.note_on(command.offset, command.key, command.velocity);
         }
         Opcode::NoteOff => {
-            let command: NoteCommand = serde_json::from_slice(&frame.payload)
+            let (offset, key) = NoteCommand::decode_note_off(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            if command.key > 127 {
-                reply(fd, &frame, Opcode::Error, b"invalid note-off".to_vec())?;
-            } else {
-                plugin.note_off(command.offset, command.key);
-            }
+            plugin.note_off(offset, key);
         }
         Opcode::SaveState => {
             let state = plugin.save_state().unwrap_or_default();
