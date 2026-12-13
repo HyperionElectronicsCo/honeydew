@@ -207,7 +207,7 @@ impl WorkerSession {
             sequence: self.next_sequence,
             payload_len: N as u32,
         };
-        let mut packet = [0_u8; HEADER_BYTES + NoteCommand::NOTE_ON_BYTES];
+        let mut packet = [0_u8; HEADER_BYTES + ParameterCommand::BYTES];
         let packet_len = HEADER_BYTES + N;
         packet[..HEADER_BYTES].copy_from_slice(&header.encode());
         packet[HEADER_BYTES..packet_len].copy_from_slice(payload);
