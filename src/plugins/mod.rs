@@ -16,6 +16,8 @@ pub mod bridge;
 mod native;
 #[cfg(target_os = "android")]
 pub mod android_transport;
+#[cfg(target_os = "android")]
+pub mod worker;
 pub mod builtin;
 mod engine;
 pub mod ipc;
