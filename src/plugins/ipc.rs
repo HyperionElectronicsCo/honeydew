@@ -99,6 +99,37 @@ impl ParameterCommand {
     }
 }
 
+/// Metadata returned during the worker handshake. It is control-plane data, never used in audio callbacks.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WorkerPluginInfo {
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    /// 1 = instrument, 2 = effect.
+    pub kind: u8,
+    pub latency: u32,
+    pub sidechain: bool,
+    pub params: Vec<WorkerParameterInfo>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WorkerParameterInfo {
+    pub id: u32,
+    pub name: String,
+    pub unit: String,
+    pub group: String,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    pub value: f64,
+    pub steps: u32,
+    pub automatable: bool,
+    pub read_only: bool,
+    pub hidden: bool,
+    pub bypass: bool,
+    pub enumerated: bool,
+}
+
 /// Fixed-width note event payload. NoteOn is 9 bytes; NoteOff is the first 5 bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteCommand {
