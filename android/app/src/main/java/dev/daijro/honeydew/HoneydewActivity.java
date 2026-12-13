@@ -101,6 +101,52 @@ public final class HoneydewActivity extends NativeActivity {
         }
     }
 
+    /**
+     * Starts the native plugin worker with duplicated descriptors. The service detaches the descriptors
+     * before returning to its own executor, so the caller retains ownership of the original descriptors.
+     */
+    public boolean startPluginWorker(
+            int controlFd, int inputFd, int outputFd,
+            String pluginPath, String pluginId, int sampleRate) {
+        if (isFinishing() || isDestroyed() || pluginPath == null || pluginId == null || sampleRate <= 0) {
+            return false;
+        }
+        ParcelFileDescriptor control = null;
+        ParcelFileDescriptor input = null;
+        ParcelFileDescriptor output = null;
+        try {
+            control = ParcelFileDescriptor.fromFd(controlFd);
+            input = ParcelFileDescriptor.fromFd(inputFd);
+            output = ParcelFileDescriptor.fromFd(outputFd);
+            Intent intent = new Intent(this, PluginWorkerService.class);
+            intent.putExtra("control", control);
+            intent.putExtra("input", input);
+            intent.putExtra("output", output);
+            intent.putExtra("pluginPath", pluginPath);
+            intent.putExtra("pluginId", pluginId);
+            intent.putExtra("sampleRate", sampleRate);
+            startService(intent);
+            return true;
+        } catch (IOException | IllegalStateException error) {
+            android.util.Log.e("Honeydew", "Could not start plugin worker", error);
+            return false;
+        } finally {
+            closeDescriptor(control);
+            closeDescriptor(input);
+            closeDescriptor(output);
+        }
+    }
+
+    private static void closeDescriptor(ParcelFileDescriptor descriptor) {
+        if (descriptor != null) {
+            try {
+                descriptor.close();
+            } catch (IOException ignored) {
+                // Best-effort cleanup after startService has parcelled the descriptor.
+            }
+        }
+    }
+
     // Wired, USB or Bluetooth headphones. A Bluetooth headset's own mic needs a call link (SCO), so recording keeps
     // to the phone's mic then; a wired or USB headset's mic is Android's default input while it is plugged in.
     private boolean headphones() {
