@@ -8,7 +8,7 @@ import android.os.ParcelFileDescriptor;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Hosts one third-party native plugin in a process separate from Honeydew's UI/audio process.
@@ -19,8 +19,9 @@ public final class PluginWorkerService extends Service {
         System.loadLibrary("honeydew");
     }
 
-    private final AtomicBoolean running = new AtomicBoolean(false);
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private static final int MAX_WORKERS = 4;
+    private final AtomicInteger activeWorkers = new AtomicInteger(0);
+    private final ExecutorService worker = Executors.newFixedThreadPool(MAX_WORKERS);
 
     private static native int runWorker(
             int controlFd,
@@ -33,7 +34,7 @@ public final class PluginWorkerService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            stopSelf(startId);
+            stopIfIdle(startId);
             return START_NOT_STICKY;
         }
         Object controlValue = intent.getParcelableExtra("control");
@@ -42,7 +43,7 @@ public final class PluginWorkerService extends Service {
         if (!(controlValue instanceof ParcelFileDescriptor)
                 || !(inputValue instanceof ParcelFileDescriptor)
                 || !(outputValue instanceof ParcelFileDescriptor)) {
-            stopSelf(startId);
+            stopIfIdle(startId);
             return START_NOT_STICKY;
         }
         ParcelFileDescriptor control = (ParcelFileDescriptor) controlValue;
@@ -52,11 +53,11 @@ public final class PluginWorkerService extends Service {
         String id = intent.getStringExtra("pluginId");
         int rate = intent.getIntExtra("sampleRate", 0);
         if (path == null || path.isEmpty() || id == null || id.isEmpty() || rate <= 0
-                || !running.compareAndSet(false, true)) {
+                || !reserveWorker()) {
             close(control);
             close(input);
             close(output);
-            stopSelf(startId);
+            stopIfIdle(startId);
             return START_NOT_STICKY;
         }
 
@@ -71,8 +72,8 @@ public final class PluginWorkerService extends Service {
             close(control);
             close(input);
             close(output);
-            running.set(false);
-            stopSelf(startId);
+            activeWorkers.decrementAndGet();
+            stopIfIdle(startId);
             return START_NOT_STICKY;
         }
 
@@ -84,18 +85,38 @@ public final class PluginWorkerService extends Service {
                     closeFd(controlFd);
                     closeFd(inputFd);
                     closeFd(outputFd);
-                    running.set(false);
-                    stopSelf(startId);
+                    if (activeWorkers.decrementAndGet() == 0) {
+                        stopSelfResult(startId);
+                    }
                 }
             });
         } catch (RuntimeException error) {
             closeFd(controlFd);
             closeFd(inputFd);
             closeFd(outputFd);
-            running.set(false);
-            stopSelf(startId);
+            if (activeWorkers.decrementAndGet() == 0) {
+                stopSelfResult(startId);
+            }
         }
         return START_NOT_STICKY;
+    }
+
+    private boolean reserveWorker() {
+        while (true) {
+            int active = activeWorkers.get();
+            if (active >= MAX_WORKERS) {
+                return false;
+            }
+            if (activeWorkers.compareAndSet(active, active + 1)) {
+                return true;
+            }
+        }
+    }
+
+    private void stopIfIdle(int startId) {
+        if (activeWorkers.get() == 0) {
+            stopSelfResult(startId);
+        }
     }
 
     private static void close(ParcelFileDescriptor descriptor) {
