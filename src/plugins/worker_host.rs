@@ -221,3 +221,9 @@ impl WorkerSession {
         MAX_AUDIO_PACKET_BYTES
     }
 }
+
+impl Drop for WorkerSession {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
