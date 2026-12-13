@@ -14,6 +14,8 @@ pub mod bridge;
 #[cfg(target_os = "android")]
 #[rustfmt::skip]
 mod native;
+#[cfg(target_os = "android")]
+pub(crate) mod ipc;
 pub mod builtin;
 mod engine;
 pub(crate) use engine::{begin_callback, lock_stats};
