@@ -595,3 +595,39 @@ pub fn child_main(args: &[String]) -> ! {
     }
     std::process::exit(0)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static NEXT_TEST_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn discovers_vst3_bundles_recursively_in_multiple_added_folders_once() {
+        let root = std::env::temp_dir().join(format!(
+            "honeydew-plugin-scan-{}-{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let first = root.join("External/VSTs");
+        let second = root.join("More plugins");
+        let bundle = first.join("IndigenousOrchestra_OBCT.vst3");
+        let other = second.join("AnotherTest.vst3");
+        std::fs::create_dir_all(bundle.join("Contents/aarch64-android")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        let found = discover(&[root.join("External"), first.clone(), second.clone()]);
+        assert_eq!(
+            found.iter().filter(|plugin| plugin.path == bundle).count(),
+            1
+        );
+        assert_eq!(
+            found.iter().filter(|plugin| plugin.path == other).count(),
+            1
+        );
+        assert!(found.iter().all(|plugin| plugin.format == Format::Vst3));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

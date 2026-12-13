@@ -48,6 +48,23 @@ Android CLAP, Android-built VST3 and HUPB Native plugin creation now select the 
 and worker session. The worker uses the same format-aware loader as the scanner, but creates and runs each plugin in the
 separate service process. VST2 remains unsupported on Android.
 
+Android's Settings tab also accepts plugin folders on shared storage and SD cards. The folder picker requires All files
+access because plugins are loaded by filesystem path; selected absolute paths are persisted in `pluginFolders` and
+recursively scanned beside the app-private plugin locations. VST3 bundles are discovered as a single bundle and
+overlapping search roots are deduplicated.
+
+The Android CI can validate and publish the Indigenous Orchestra VST3 test bundle from the
+`IndigenousOrchestra_OBCT` repository. Configure the Honeydew Actions secret `OBCT_ARTIFACT_TOKEN` with a
+fine-grained token granting **Actions: Read** on that repository. The CI checks the bundle's
+`Contents/aarch64-android` module, AArch64 ELF header, `GetPluginFactory` export and Android system-library
+dependencies, then uploads a separate `indigenous-orchestra-android-vst3-test` artifact. Without the secret,
+the fixture step warns and skips; it does not fail the APK build or claim the VST3 was tested.
+
+For device testing, extract the test artifact into a shared-storage folder such as
+`/storage/emulated/0/Download/VSTs/`, open **Settings → Third-party plugins → Add folder**, grant All files access,
+and select that folder. Rescan, add Indigenous Orchestra from the Modules browser, inspect parameters, audition it,
+then save and reopen the project. Capture any scan/load error and whether the worker remains alive.
+
 The host detects a closed worker control socket and reports the plugin as stopped. Automatic worker restart, recovery of
 sounding notes, robust retry/queueing for dropped control events, sidechain transport, large/chunked state transfer,
 and physical-device crash/recovery/audio tests remain outstanding. A real Android VST3 bundle must still be installed,

@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: android-arm64-ci-v2-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Queue newer validations rather than cancelling an APK build already in progress.
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -76,6 +77,51 @@ jobs:
             -storepass ci-temporary -keypass ci-temporary -alias honeydew-ci \
             -keyalg RSA -keysize 2048 -validity 2 \
             -dname 'CN=Honeydew CI,O=Hyperion Electronics,C=GB'
+      - name: Fetch and validate Indigenous Orchestra Android VST3 test plugin
+        id: obct-vst3
+        env:
+          OBCT_ARTIFACT_TOKEN: ${{ secrets.OBCT_ARTIFACT_TOKEN }}
+        run: |
+          if [ -z "$OBCT_ARTIFACT_TOKEN" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Set the OBCT_ARTIFACT_TOKEN Actions secret (Actions: read on IndigenousOrchestra_OBCT) to include the real VST3 test bundle."
+            exit 0
+          fi
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/obct/outer" "$RUNNER_TEMP/obct/bundle"
+          curl --retry 3 --fail --silent --show-error --location \
+            -H "Authorization: Bearer $OBCT_ARTIFACT_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/HyperionElectronicsCo/IndigenousOrchestra_OBCT/actions/artifacts/16685787781/zip" \
+            -o "$RUNNER_TEMP/obct-artifact.zip"
+          unzip -q "$RUNNER_TEMP/obct-artifact.zip" -d "$RUNNER_TEMP/obct/outer"
+          inner=$(find "$RUNNER_TEMP/obct/outer" -type f -name 'IndigenousOrchestra_OBCT-Android-ARM64.zip' -print -quit)
+          test -n "$inner"
+          unzip -q "$inner" -d "$RUNNER_TEMP/obct/bundle"
+          bundle=$(find "$RUNNER_TEMP/obct/bundle" -type d -name 'IndigenousOrchestra_OBCT.vst3' -print -quit)
+          test -n "$bundle"
+          module="$bundle/Contents/aarch64-android/IndigenousOrchestra_OBCT.so"
+          test -s "$module"
+          llvm_readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$llvm_readelf" -h "$module" | grep -q 'Machine:.*AArch64'
+          "$llvm_readelf" --dyn-syms --wide "$module" | grep -q 'GetPluginFactory'
+          needed=$("$llvm_readelf" -d "$module" | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')
+          if printf '%s\n' "$needed" | grep -Ev '^(libc|libm|libdl)\.so$'; then
+            echo "::error::The test VST3 has a dependency outside Android's supported system libraries."
+            exit 1
+          fi
+          mkdir -p target/obct-test
+          cp -R "$bundle" target/obct-test/
+          (cd target/obct-test && zip -qr ../IndigenousOrchestra_OBCT-test-vst3.zip IndigenousOrchestra_OBCT.vst3)
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Upload Indigenous Orchestra VST3 test fixture
+        if: steps.obct-vst3.outputs.available == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: indigenous-orchestra-android-vst3-test
+          path: target/IndigenousOrchestra_OBCT-test-vst3.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Build Android ARM64 release APKs
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/honeydew-ci.jks
