@@ -183,6 +183,10 @@ impl Instrument for RemotePlugin {
         self.process_block(left, right, false);
     }
 
+    fn active(&self) -> bool {
+        self.session.is_alive()
+    }
+
     fn reset(&mut self) {
         for key in 0..=127 {
             let _ = self.session.note_off(0, key);
