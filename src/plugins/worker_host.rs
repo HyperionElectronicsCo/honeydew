@@ -33,7 +33,11 @@ impl WorkerSession {
         plugin_format: &str,
         sample_rate: u32,
     ) -> Result<Self, String> {
-        if plugin_path.is_empty() || plugin_id.is_empty() || plugin_format.is_empty() || sample_rate == 0 {
+        if plugin_path.is_empty()
+            || plugin_id.is_empty()
+            || plugin_format.is_empty()
+            || sample_rate == 0
+        {
             return Err("invalid plugin worker configuration".into());
         }
 
@@ -195,7 +199,9 @@ impl WorkerSession {
         payload: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         if payload.len() > MAX_CONTROL_BYTES {
-            return Err(format!("worker control payload exceeds {MAX_CONTROL_BYTES} bytes"));
+            return Err(format!(
+                "worker control payload exceeds {MAX_CONTROL_BYTES} bytes"
+            ));
         }
         let request_id = self.request_id.fetch_add(1, Ordering::Relaxed);
         let frame = ControlFrame::new(opcode, request_id, self.next_sequence, payload)
@@ -274,12 +280,8 @@ impl WorkerSession {
         if state.len() > MAX_CONTROL_BYTES {
             return Err(format!("plugin state exceeds {MAX_CONTROL_BYTES} bytes"));
         }
-        self.request_reply(
-            Opcode::RestoreState,
-            Opcode::RestoreState,
-            state.to_vec(),
-        )
-        .map(|_| ())
+        self.request_reply(Opcode::RestoreState, Opcode::RestoreState, state.to_vec())
+            .map(|_| ())
     }
 
     /// Sends a fixed-width parameter update without allocating or waiting for a reply.
