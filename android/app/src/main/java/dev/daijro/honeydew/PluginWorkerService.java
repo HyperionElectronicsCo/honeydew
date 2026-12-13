@@ -34,6 +34,7 @@ public final class PluginWorkerService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        HoneydewDiagnostics.log("INFO", "PluginWorkerService.onStartCommand startId=" + startId);
         if (intent == null) {
             stopIfIdle(startId);
             return START_NOT_STICKY;
@@ -68,6 +69,7 @@ public final class PluginWorkerService extends Service {
         final int inputFd;
         final int outputFd;
         try {
+            HoneydewDiagnostics.log("INFO", "Preparing worker: format=" + format + ", id=" + id + ", path=" + path + ", sampleRate=" + rate);
             controlFd = control.detachFd();
             inputFd = input.detachFd();
             outputFd = output.detachFd();
@@ -75,6 +77,7 @@ public final class PluginWorkerService extends Service {
             close(control);
             close(input);
             close(output);
+            HoneydewDiagnostics.log("ERROR", "Could not detach plugin worker descriptors", error);
             activeWorkers.decrementAndGet();
             stopIfIdle(startId);
             return START_NOT_STICKY;
@@ -82,8 +85,13 @@ public final class PluginWorkerService extends Service {
 
         try {
             worker.execute(() -> {
+                HoneydewDiagnostics.log("INFO", "Native worker entering plugin loader: " + id);
                 try {
-                    runWorker(controlFd, inputFd, outputFd, path, id, format, rate);
+                    int result = runWorker(controlFd, inputFd, outputFd, path, id, format, rate);
+                    HoneydewDiagnostics.log("INFO", "Native worker returned for " + id + " with code " + result);
+                } catch (Throwable error) {
+                    HoneydewDiagnostics.log("ERROR", "Uncaught Java/JNI failure while running plugin " + id, error);
+                    throw error;
                 } finally {
                     closeFd(controlFd);
                     closeFd(inputFd);
@@ -94,6 +102,7 @@ public final class PluginWorkerService extends Service {
                 }
             });
         } catch (RuntimeException error) {
+            HoneydewDiagnostics.log("ERROR", "Could not schedule plugin worker " + id, error);
             closeFd(controlFd);
             closeFd(inputFd);
             closeFd(outputFd);

@@ -93,6 +93,7 @@ public final class HoneydewActivity extends NativeActivity {
         // Publish physical density before NativeActivity starts the Rust app thread.
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
+        HoneydewDiagnostics.log("INFO", "HoneydewActivity.onCreate; version=" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
         hideSystemBars();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup
@@ -111,8 +112,11 @@ public final class HoneydewActivity extends NativeActivity {
     public boolean startPluginWorker(
             int controlFd, int inputFd, int outputFd,
             String pluginPath, String pluginId, String pluginFormat, int sampleRate) {
+        HoneydewDiagnostics.log("INFO", "Requesting plugin worker: format=" + pluginFormat + ", id=" + pluginId
+                + ", path=" + pluginPath + ", sampleRate=" + sampleRate);
         if (isFinishing() || isDestroyed() || pluginPath == null || pluginId == null
                 || pluginFormat == null || sampleRate <= 0) {
+            HoneydewDiagnostics.log("ERROR", "Plugin worker request rejected: invalid arguments or Activity state");
             return false;
         }
         ParcelFileDescriptor control = null;
@@ -131,8 +135,10 @@ public final class HoneydewActivity extends NativeActivity {
             intent.putExtra("pluginFormat", pluginFormat);
             intent.putExtra("sampleRate", sampleRate);
             startService(intent);
+            HoneydewDiagnostics.log("INFO", "Plugin worker service start requested for " + pluginId);
             return true;
-        } catch (IOException | IllegalStateException error) {
+        } catch (Exception | LinkageError error) {
+            HoneydewDiagnostics.log("ERROR", "Could not start plugin worker for " + pluginId, error);
             android.util.Log.e("Honeydew", "Could not start plugin worker", error);
             return false;
         } finally {

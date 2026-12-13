@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Back goes to the activity's back callback from Android 13 up, not only from 16 (#72). -->
     <application
+        android:name="dev.daijro.honeydew.HoneydewApplication"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:enableOnBackInvokedCallback="true"
