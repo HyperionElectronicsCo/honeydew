@@ -23,7 +23,7 @@ pub fn start(
         .path
         .to_str()
         .ok_or_else(|| "plugin path is not valid UTF-8".to_string())?;
-    let session = WorkerSession::start(path, &descriptor.id, sample_rate)?;
+    let session = WorkerSession::start(path, &descriptor.id, descriptor.format.as_str(), sample_rate)?;
     let metadata = session
         .metadata()
         .cloned()
