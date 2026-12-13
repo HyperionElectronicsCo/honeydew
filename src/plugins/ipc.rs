@@ -446,7 +446,8 @@ impl SharedAudioRing {
             let frames = slot.frames.load(std::sync::atomic::Ordering::Relaxed) as usize;
             let count = slot.sample_count.load(std::sync::atomic::Ordering::Relaxed) as usize;
             if frames == 0 || frames > MAX_AUDIO_FRAMES || count != frames * AUDIO_CHANNELS {
-                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                slot.state
+                    .store(SLOT_FREE, std::sync::atomic::Ordering::Release);
                 return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
             }
             if output.len() < count {
