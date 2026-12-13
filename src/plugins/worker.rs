@@ -13,8 +13,7 @@ use os_host::{Format, Kind, Library, Plugin};
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
     AUDIO_CHANNELS, AudioHeader, ControlFrame, MAX_AUDIO_FRAMES, MAX_AUDIO_SAMPLES,
-    MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand, WorkerParameterInfo,
-    WorkerPluginInfo,
+    MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand, WorkerParameterInfo, WorkerPluginInfo,
 };
 use super::scan;
 
@@ -64,7 +63,7 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
             let payload = serde_json::to_vec(&info)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             reply(fd, &frame, Opcode::HelloAck, payload)?;
-        },
+        }
         Opcode::SetParameter => {
             let command = ParameterCommand::decode(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -85,7 +84,12 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
         Opcode::SaveState => {
             let state = plugin.save_state().unwrap_or_default();
             if state.len() > super::ipc::MAX_CONTROL_BYTES {
-                reply(fd, &frame, Opcode::Error, b"plugin state exceeds control packet limit".to_vec())?;
+                reply(
+                    fd,
+                    &frame,
+                    Opcode::Error,
+                    b"plugin state exceeds control packet limit".to_vec(),
+                )?;
             } else {
                 reply(fd, &frame, Opcode::SaveState, state)?;
             }
@@ -199,7 +203,10 @@ pub fn run(
     let format = Format::parse(plugin_format)
         .ok_or_else(|| format!("unsupported Android plugin format: {plugin_format}"))?;
     if !matches!(format, Format::Clap | Format::Vst3 | Format::Native) {
-        return Err(format!("Android worker does not support {}", format.as_str()));
+        return Err(format!(
+            "Android worker does not support {}",
+            format.as_str()
+        ));
     }
     let library = scan::load_file(Path::new(plugin_path), format)?;
     let descriptor = library
