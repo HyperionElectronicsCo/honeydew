@@ -17,6 +17,8 @@ pub const MAX_AUDIO_FRAMES: usize = 2048;
 pub const AUDIO_CHANNELS: usize = 2;
 pub const MAX_AUDIO_BYTES: usize = MAX_AUDIO_FRAMES * AUDIO_CHANNELS * size_of::<f32>();
 pub const MAX_PACKET_BYTES: usize = HEADER_BYTES + MAX_CONTROL_BYTES;
+pub const AUDIO_HEADER_BYTES: usize = 20;
+pub const MAX_AUDIO_PACKET_BYTES: usize = AUDIO_HEADER_BYTES + MAX_AUDIO_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -66,6 +68,7 @@ pub struct Header {
 pub enum ProtocolError {
     Truncated,
     BadMagic,
+    ReservedBits,
     UnsupportedVersion(u16),
     UnknownOpcode(u16),
     PayloadTooLarge { actual: usize, limit: usize },
@@ -204,7 +207,7 @@ pub fn encode_audio(header: AudioHeader, samples: &[f32]) -> Result<Vec<u8>, Pro
         let value = if sample.is_finite() { *sample } else { 0.0 };
         out.extend_from_slice(&value.to_le_bytes());
     }
-    debug_assert!(out.len() <= 16 + MAX_AUDIO_BYTES);
+    debug_assert!(out.len() <= MAX_AUDIO_PACKET_BYTES);
     Ok(out)
 }
 
@@ -222,11 +225,11 @@ pub fn decode_audio(bytes: &[u8], expected_sequence: u64) -> Result<(AudioHeader
         return Err(ProtocolError::SequenceMismatch { expected: expected_sequence, actual: header.sequence });
     }
     let count = header.validate()?;
-    let expected = 12 + count * size_of::<f32>();
+    let expected = AUDIO_HEADER_BYTES + count * size_of::<f32>();
     if bytes.len() != expected {
         return Err(ProtocolError::LengthMismatch { declared: expected, actual: bytes.len() });
     }
-    let samples = bytes[12..].chunks_exact(4).map(|v| {
+    let samples = bytes[AUDIO_HEADER_BYTES..].chunks_exact(4).map(|v| {
         let sample = f32::from_le_bytes(v.try_into().unwrap());
         if sample.is_finite() { sample } else { 0.0 }
     }).collect();
