@@ -28,6 +28,52 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
+
+/// Native entry point used by PluginWorkerService in its dedicated Android process.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    control_fd: jni::sys::jint,
+    input_fd: jni::sys::jint,
+    output_fd: jni::sys::jint,
+    plugin_path: jni::objects::JString<'_>,
+    plugin_id: jni::objects::JString<'_>,
+    sample_rate: jni::sys::jint,
+) -> jni::sys::jint {
+    use std::os::fd::OwnedFd;
+    use std::os::fd::FromRawFd;
+
+    if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
+        return -1;
+    }
+    let path = match env.get_string(&plugin_path) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin path: {error}");
+            return -1;
+        }
+    };
+    let id = match env.get_string(&plugin_id) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin id: {error}");
+            return -1;
+        }
+    };
+    // SAFETY: Java detached each descriptor and transferred sole ownership to this native entry point.
+    let control = unsafe { OwnedFd::from_raw_fd(control_fd) };
+    let input = unsafe { OwnedFd::from_raw_fd(input_fd) };
+    let output = unsafe { OwnedFd::from_raw_fd(output_fd) };
+    match crate::plugins::worker::run(control, input, output, &path, &id, sample_rate as u32) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("plugin worker: {error}");
+            -1
+        }
+    }
+}
+
 /// The microphone permission (`RECORD_AUDIO`): not asked (or the last answer was no, already told), asking, allowed,
 /// denied.
 static MIC: AtomicU8 = AtomicU8::new(UNASKED);
