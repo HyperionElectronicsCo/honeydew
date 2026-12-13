@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
-    AUDIO_CHANNELS, AudioHeader, ControlFrame, MAX_AUDIO_FRAMES, MAX_AUDIO_PACKET_BYTES,
-    MAX_AUDIO_SAMPLES, MAX_PACKET_BYTES, Opcode,
+    AUDIO_CHANNELS, AudioHeader, ControlFrame, Header, MAX_AUDIO_FRAMES, MAX_AUDIO_PACKET_BYTES,
+    MAX_AUDIO_SAMPLES, MAX_PACKET_BYTES, NoteCommand, Opcode, ParameterCommand, HEADER_BYTES,
 };
 
 /// A worker process and the two shared-memory rings connecting it to the audio host.
@@ -173,6 +173,52 @@ impl WorkerSession {
             return Err("short worker control packet".into());
         }
         Ok(())
+    }
+
+    /// Sends a fixed-width parameter update without allocating or waiting for a reply.
+    pub fn set_parameter(&self, id: u32, value: f64) -> bool {
+        let Ok(payload) = (ParameterCommand { id, value }).encode() else {
+            return false;
+        };
+        self.send_fixed(Opcode::SetParameter, &payload)
+    }
+
+    /// Queues a note-on event without allocating or waiting for a reply.
+    pub fn note_on(&self, offset: u32, key: u8, velocity: f32) -> bool {
+        let Ok(payload) = (NoteCommand { offset, key, velocity }).encode_note_on() else {
+            return false;
+        };
+        self.send_fixed(Opcode::NoteOn, &payload)
+    }
+
+    /// Queues a note-off event without allocating or waiting for a reply.
+    pub fn note_off(&self, offset: u32, key: u8) -> bool {
+        let Ok(payload) = (NoteCommand { offset, key, velocity: 0.0 }).encode_note_off() else {
+            return false;
+        };
+        self.send_fixed(Opcode::NoteOff, &payload)
+    }
+
+    fn send_fixed<const N: usize>(&self, opcode: Opcode, payload: &[u8; N]) -> bool {
+        let header = Header {
+            opcode,
+            flags: 0,
+            request_id: 0,
+            sequence: self.next_sequence,
+            payload_len: N as u32,
+        };
+        let mut packet = [0_u8; HEADER_BYTES + N];
+        packet[..HEADER_BYTES].copy_from_slice(&header.encode());
+        packet[HEADER_BYTES..].copy_from_slice(payload);
+        let sent = unsafe {
+            libc::send(
+                self.control.as_raw_fd(),
+                packet.as_ptr().cast(),
+                packet.len(),
+                libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+            )
+        };
+        sent == packet.len() as isize
     }
 
     /// Queues one stereo block without blocking or allocating. False means the ring was full.
