@@ -450,7 +450,12 @@ impl SharedAudioRing {
     }
 }
 
-/// Required mapping length for one shared audio ring, including alignment padding.\npub const fn shared_audio_ring_bytes() -> usize {\n    size_of::<SharedAudioRing>()\n}\n\nimpl Default for SharedAudioRing {
+/// Required mapping length for one shared audio ring, including alignment padding.
+pub const fn shared_audio_ring_bytes() -> usize {
+    size_of::<SharedAudioRing>()
+}
+
+impl Default for SharedAudioRing {
     fn default() -> Self {
         Self::new()
     }
