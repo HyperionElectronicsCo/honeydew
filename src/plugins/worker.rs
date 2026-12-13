@@ -84,7 +84,11 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
         }
         Opcode::SaveState => {
             let state = plugin.save_state().unwrap_or_default();
-            reply(fd, &frame, Opcode::SaveState, state)?;
+            if state.len() > super::ipc::MAX_CONTROL_BYTES {
+                reply(fd, &frame, Opcode::Error, b"plugin state exceeds control packet limit".to_vec())?;
+            } else {
+                reply(fd, &frame, Opcode::SaveState, state)?;
+            }
         }
         Opcode::RestoreState => {
             if plugin.load_state(&frame.payload) {
