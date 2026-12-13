@@ -27,8 +27,13 @@ pub struct WorkerSession {
 
 impl WorkerSession {
     /// Starts a worker and waits for its bounded protocol handshake.
-    pub fn start(plugin_path: &str, plugin_id: &str, sample_rate: u32) -> Result<Self, String> {
-        if plugin_path.is_empty() || plugin_id.is_empty() || sample_rate == 0 {
+    pub fn start(
+        plugin_path: &str,
+        plugin_id: &str,
+        plugin_format: &str,
+        sample_rate: u32,
+    ) -> Result<Self, String> {
+        if plugin_path.is_empty() || plugin_id.is_empty() || plugin_format.is_empty() || sample_rate == 0 {
             return Err("invalid plugin worker configuration".into());
         }
 
@@ -70,6 +75,7 @@ impl WorkerSession {
             worker_output.as_raw_fd(),
             plugin_path,
             plugin_id,
+            plugin_format,
             sample_rate,
         )?;
         // Java's ParcelFileDescriptor.fromFd duplicates each descriptor before the JNI call returns.
