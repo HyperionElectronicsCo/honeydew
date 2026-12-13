@@ -522,7 +522,10 @@ fn plugin_folders(
 ) -> Option<Nav> {
     use crate::ui::settings_tab::PluginAction;
 
+    #[cfg(target_os = "android")]
     let mut nav = None;
+    #[cfg(not(target_os = "android"))]
+    let nav = None;
     #[cfg(target_os = "android")]
     let mut picked_folder = false;
     #[cfg(target_os = "android")]
