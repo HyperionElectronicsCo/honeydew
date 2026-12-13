@@ -8,7 +8,6 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
-use os_engine::{HostedEffect, Instrument};
 use os_host::{Kind, Library, Plugin};
 
 use super::android_transport::SharedRingMapping;
@@ -36,19 +35,15 @@ fn send_frame(fd: i32, frame: ControlFrame) -> io::Result<()> {
         .encode()
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     // SOCK_SEQPACKET preserves one complete frame per send.
-    let sent = unsafe {
-        libc::send(
-            fd,
-            bytes.as_ptr().cast(),
-            bytes.len(),
-            libc::MSG_NOSIGNAL,
-        )
-    };
+    let sent = unsafe { libc::send(fd, bytes.as_ptr().cast(), bytes.len(), libc::MSG_NOSIGNAL) };
     if sent < 0 {
         return Err(io::Error::last_os_error());
     }
     if sent as usize != bytes.len() {
-        return Err(io::Error::new(io::ErrorKind::WriteZero, "short control packet"));
+        return Err(io::Error::new(
+            io::ErrorKind::WriteZero,
+            "short control packet",
+        ));
     }
     Ok(())
 }
@@ -64,11 +59,7 @@ fn reply(fd: i32, request: &ControlFrame, opcode: Opcode, payload: Vec<u8>) -> i
     send_frame(fd, frame)
 }
 
-fn handle_control(
-    fd: i32,
-    bytes: &[u8],
-    plugin: &mut dyn Plugin,
-) -> io::Result<bool> {
+fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<bool> {
     let frame = match ControlFrame::decode(bytes) {
         Ok(frame) => frame,
         Err(error) => {
@@ -85,7 +76,12 @@ fn handle_control(
             let command: ParameterCommand = serde_json::from_slice(&frame.payload)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             if !command.value.is_finite() || !(0.0..=1.0).contains(&command.value) {
-                reply(fd, &frame, Opcode::Error, b"parameter value out of range".to_vec())?;
+                reply(
+                    fd,
+                    &frame,
+                    Opcode::Error,
+                    b"parameter value out of range".to_vec(),
+                )?;
             } else if !plugin.set_param(command.id, command.value) {
                 reply(fd, &frame, Opcode::Error, b"unknown parameter id".to_vec())?;
             } else {
@@ -127,7 +123,12 @@ fn handle_control(
             return Ok(false);
         }
         Opcode::Load | Opcode::HelloAck | Opcode::Process | Opcode::Unload | Opcode::Error => {
-            reply(fd, &frame, Opcode::Error, b"unsupported worker command".to_vec())?;
+            reply(
+                fd,
+                &frame,
+                Opcode::Error,
+                b"unsupported worker command".to_vec(),
+            )?;
         }
     }
     Ok(true)
@@ -193,14 +194,8 @@ pub fn run(
                 break;
             }
             if poll_fd.revents & libc::POLLIN != 0 {
-                let count = unsafe {
-                    libc::recv(
-                        control_fd,
-                        packet.as_mut_ptr().cast(),
-                        packet.len(),
-                        0,
-                    )
-                };
+                let count =
+                    unsafe { libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0) };
                 if count == 0 {
                     break;
                 }
@@ -213,7 +208,7 @@ pub fn run(
                     }
                 } else {
                     let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
-                    if !handle_control(control_fd, &packet[..count as usize], &mut **plugin)
+                    if !handle_control(control_fd, &packet[..count as usize], &mut *plugin)
                         .map_err(|e| format!("control command: {e}"))?
                     {
                         break;
