@@ -14,9 +14,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 #[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant};
 
