@@ -8,7 +8,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
-use os_host::{Format, Kind, Library, Plugin};
+use os_host::{Format, Kind, Plugin};
 
 use super::android_transport::SharedRingMapping;
 use super::ipc::{
