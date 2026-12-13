@@ -14,13 +14,11 @@ pub mod bridge;
 #[cfg(target_os = "android")]
 #[rustfmt::skip]
 mod native;
+#[cfg(target_os = "android")]
+pub mod android_transport;
 pub mod builtin;
 mod engine;
 pub mod ipc;
-#[cfg(target_os = "android")]
-pub mod android_transport;
-#[cfg(target_os = "android")]
-#[cfg(target_os = "android")]
 pub(crate) use engine::{begin_callback, lock_stats};
 mod host;
 #[cfg(plugin_host)]
