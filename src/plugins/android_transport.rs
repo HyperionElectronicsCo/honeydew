@@ -6,7 +6,6 @@
 
 use std::ffi::CString;
 use std::io;
-use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 
@@ -16,6 +15,9 @@ use super::ipc::{SharedAudioRing, shared_audio_ring_bytes};
 unsafe extern "C" {
     fn ASharedMemory_create(name: *const std::ffi::c_char, size: usize) -> i32;
     fn ASharedMemory_setProt(fd: i32, prot: i32) -> i32;
+    /// Returns the actual shared-memory region size. Unlike fstat(st_size), this works for
+    /// Android's ashmem-backed descriptors, whose stat size may be reported as zero.
+    fn ASharedMemory_getSize(fd: i32) -> usize;
 }
 
 /// An Android shared-memory file descriptor and its process-local mapping.
@@ -52,7 +54,7 @@ impl SharedRingMapping {
             return Err(io::Error::last_os_error());
         }
         let ring = map_ring(fd.as_raw_fd(), len)?;
-        // The mapping is newly created and not yet shared with another process.
+        // The ring is newly created and not yet shared with another process.
         unsafe { ring.as_ptr().write(SharedAudioRing::new()) };
         Ok(Self { fd, ring, len })
     }
@@ -64,18 +66,17 @@ impl SharedRingMapping {
     /// initialized it before passing the descriptor. The peer must obey the ring's single-producer/single-consumer
     /// ownership contract for each direction.
     pub unsafe fn from_owned_fd(fd: OwnedFd) -> io::Result<Self> {
-        let mut stat = MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: stat points to writable storage for fstat.
-        if unsafe { libc::fstat(fd.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: fstat initialized stat on success.
-        let stat = unsafe { stat.assume_init() };
         let len = shared_audio_ring_bytes();
-        if stat.st_size < len as libc::off_t {
+        // SAFETY: the descriptor was created by ASharedMemory_create and transferred by the trusted host process.
+        // ASharedMemory_getSize is required here: ashmem descriptors can report st_size == 0 through fstat even
+        // though the shared region is correctly sized.
+        let actual_size = unsafe { ASharedMemory_getSize(fd.as_raw_fd()) };
+        if actual_size < len {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "shared ring descriptor is too small",
+                format!(
+                    "shared ring descriptor is too small (actual {actual_size} bytes, need {len})"
+                ),
             ));
         }
         let ring = map_ring(fd.as_raw_fd(), len)?;
