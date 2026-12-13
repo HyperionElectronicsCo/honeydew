@@ -414,6 +414,10 @@ fn start_instance(
     rate: u32,
 ) -> Result<SharedPlugin, String> {
     window::catch_x_errors();
+    #[cfg(target_os = "android")]
+    if desc.format == Format::Native {
+        return super::remote::start(desc, state, rate);
+    }
     let lib = file.get()?;
     let plugin = lib.create(&desc.id)?;
     {
