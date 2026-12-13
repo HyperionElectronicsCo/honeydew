@@ -610,17 +610,37 @@ mod tests {
 
     #[test]
     fn realtime_control_payloads_are_fixed_width_and_validated() {
-        let parameter = ParameterCommand { id: 0x1234, value: 0.625 };
-        assert_eq!(ParameterCommand::decode(&parameter.encode().unwrap()).unwrap(), parameter);
+        let parameter = ParameterCommand {
+            id: 0x1234,
+            value: 0.625,
+        };
+        assert_eq!(
+            ParameterCommand::decode(&parameter.encode().unwrap()).unwrap(),
+            parameter
+        );
         assert!(ParameterCommand::decode(&[0; 11]).is_err());
 
-        let note = NoteCommand { offset: 64, key: 60, velocity: 0.75 };
-        assert_eq!(NoteCommand::decode_note_on(&note.encode_note_on().unwrap()).unwrap(), note);
+        let note = NoteCommand {
+            offset: 64,
+            key: 60,
+            velocity: 0.75,
+        };
+        assert_eq!(
+            NoteCommand::decode_note_on(&note.encode_note_on().unwrap()).unwrap(),
+            note
+        );
         let off = note.encode_note_off().unwrap();
         assert_eq!(NoteCommand::decode_note_off(&off).unwrap(), (64, 60));
         assert!(NoteCommand::decode_note_off(&[0; 4]).is_err());
-        assert!(NoteCommand { key: 128, ..note }.encode_note_on().is_err());
-        assert!(ParameterCommand { value: f64::NAN, ..parameter }.encode().is_err());
+        assert!(NoteCommand { key: 128, ..note }
+            .encode_note_on()
+            .is_err());
+        assert!(ParameterCommand {
+            value: f64::NAN,
+            ..parameter
+        }
+        .encode()
+        .is_err());
     }
 
     #[test]
