@@ -10,7 +10,7 @@ use os_host::{Descriptor, Kind, ParamInfo, Plugin, SharedPlugin};
 use super::ipc::{AUDIO_CHANNELS, MAX_AUDIO_FRAMES, MAX_AUDIO_SAMPLES, WorkerPluginInfo};
 use super::worker_host::WorkerSession;
 
-/// Starts a native HUPB plugin in the worker process and exposes it through Lemon's shared plugin interface.
+/// Starts an Android CLAP, VST3 or HUPB Native plugin in the worker process and exposes it through Lemon's shared plugin interface.
 pub fn start(
     descriptor: &Descriptor,
     state: Option<&[u8]>,
