@@ -61,7 +61,6 @@ struct RemotePlugin {
     output: Vec<f32>,
     submitted_sequence: u64,
     sample_rate: u32,
-    active: bool,
     stopped: bool,
 }
 
@@ -86,7 +85,6 @@ impl RemotePlugin {
             output: vec![0.0; MAX_AUDIO_SAMPLES],
             submitted_sequence: 0,
             sample_rate,
-            active: false,
             stopped: false,
         }
     }
@@ -212,14 +210,12 @@ impl Plugin for RemotePlugin {
     }
 
     fn activate(&mut self, rate: u32) -> bool {
-        self.active = rate == self.sample_rate && self.session.is_alive();
-        self.active
+        rate == self.sample_rate && self.session.is_alive()
     }
 
     fn idle(&mut self) {
         if !self.session.is_alive() {
             self.stopped = true;
-            self.active = false;
         }
     }
 
