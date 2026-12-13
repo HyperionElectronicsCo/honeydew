@@ -25,8 +25,10 @@ pub const ARG: &str = "--scan-plugin";
 /// The scanner's one line on standard output starts with this.
 const TAG: &str = "HDSCAN ";
 /// A scanner still running after this is ended (status `timed out`).
+#[cfg(not(target_os = "android"))]
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Scanners running at the same time.
+#[cfg(not(target_os = "android"))]
 const WORKERS: usize = 4;
 /// How deep below a search folder plugin files are looked for.
 const MAX_DEPTH: u32 = 8;
@@ -417,6 +419,7 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
 }
 
 /// Scans file `path` in a scanner process, the program `scanner`.
+#[cfg(not(target_os = "android"))]
 fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
     let mut cmd = std::process::Command::new(scanner);
     cmd.arg(ARG)
@@ -487,6 +490,7 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
 }
 
 /// The outcome of a scanner's line.
+#[cfg(not(target_os = "android"))]
 fn parse(line: &str) -> Scanned {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
         return Scanned::failed(Status::Error, "the scanner's answer was unreadable");
