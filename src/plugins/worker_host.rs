@@ -353,6 +353,10 @@ impl WorkerSession {
         };
         if self.input.ring().push(header, samples).is_ok() {
             self.next_sequence = self.next_sequence.wrapping_add(1);
+            // Wake the worker immediately after publishing the shared-memory block. The
+            // notification is a fixed-size, nonblocking control packet: no allocation or
+            // waiting is introduced on the audio callback.
+            let _ = self.send_fixed(Opcode::Process, &[]);
             true
         } else {
             false

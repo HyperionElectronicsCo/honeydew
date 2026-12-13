@@ -1,7 +1,5 @@
 package dev.daijro.honeydew;
 
-import android.app.ActivityManager;
-import android.app.Application;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -21,12 +19,10 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** Writes one shared diagnostics file for each app session, including isolated worker-process entries. */
+/** Appends main and isolated worker diagnostics to one persistent Downloads file. */
 public final class HoneydewDiagnostics {
     private static final String TAG = "HoneydewDiagnostics";
     private static final String DEFAULT_FILE_NAME = "Honeydew-Diagnostics.log";
-    private static final String PREFS = "honeydew_diagnostics";
-    private static final String SESSION_FILE_KEY = "session_file";
     private static final Object LOCK = new Object();
     private static volatile Context appContext;
     private static volatile String fileName = DEFAULT_FILE_NAME;
@@ -37,19 +33,9 @@ public final class HoneydewDiagnostics {
     public static void initialize(Context context) {
         appContext = context.getApplicationContext();
         synchronized (LOCK) {
-            Context app = appContext;
-            String processName = currentProcessName(app);
-            if (app.getPackageName().equals(processName)) {
-                // Only the main process begins a session. The isolated worker process reuses this name.
-                fileName = "Honeydew-Diagnostics-"
-                        + new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(new Date())
-                        + ".log";
-                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().putString(SESSION_FILE_KEY, fileName).commit();
-            } else {
-                fileName = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getString(SESSION_FILE_KEY, DEFAULT_FILE_NAME);
-            }
+            // A single persistent file is shared by the app and isolated worker processes,
+            // and is appended across launches instead of creating a new file per session.
+            fileName = DEFAULT_FILE_NAME;
             if (previousHandler == null) {
                 previousHandler = Thread.getDefaultUncaughtExceptionHandler();
                 Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
@@ -60,19 +46,6 @@ public final class HoneydewDiagnostics {
         }
         log("INFO", "Diagnostics logger initialized in process " + android.os.Process.myPid()
                 + " using " + fileName);
-    }
-
-    private static String currentProcessName(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return Application.getProcessName();
-        }
-        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        if (manager != null) {
-            for (ActivityManager.RunningAppProcessInfo process : manager.getRunningAppProcesses()) {
-                if (process.pid == android.os.Process.myPid()) return process.processName;
-            }
-        }
-        return context.getPackageName();
     }
 
     public static void log(String level, String message) {

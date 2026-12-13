@@ -105,7 +105,10 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
             reply(fd, &frame, Opcode::Stop, Vec::new())?;
             return Ok(false);
         }
-        Opcode::Load | Opcode::HelloAck | Opcode::Process | Opcode::Unload | Opcode::Error => {
+        // Process is a wake-up notification: the matching audio block is already
+        // published in the shared input ring. It deliberately carries no reply.
+        Opcode::Process => {}
+        Opcode::Load | Opcode::HelloAck | Opcode::Unload | Opcode::Error => {
             reply(
                 fd,
                 &frame,
@@ -235,8 +238,9 @@ pub fn run(
             events: libc::POLLIN,
             revents: 0,
         };
-        // The worker keeps audio moving even when there is no control traffic.
-        let ready = unsafe { libc::poll(&mut poll_fd, 1, 1) };
+        // Audio submissions send a nonblocking Process notification after publishing
+        // their shared-memory block, so the worker can sleep without a polling delay.
+        let ready = unsafe { libc::poll(&mut poll_fd, 1, -1) };
         if ready < 0 {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
