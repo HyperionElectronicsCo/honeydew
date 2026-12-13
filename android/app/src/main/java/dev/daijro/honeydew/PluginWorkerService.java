@@ -29,6 +29,7 @@ public final class PluginWorkerService extends Service {
             int outputRingFd,
             String pluginPath,
             String pluginId,
+            String pluginFormat,
             int sampleRate);
 
     @Override
@@ -51,8 +52,10 @@ public final class PluginWorkerService extends Service {
         ParcelFileDescriptor output = (ParcelFileDescriptor) outputValue;
         String path = intent.getStringExtra("pluginPath");
         String id = intent.getStringExtra("pluginId");
+        String format = intent.getStringExtra("pluginFormat");
         int rate = intent.getIntExtra("sampleRate", 0);
-        if (path == null || path.isEmpty() || id == null || id.isEmpty() || rate <= 0
+        if (path == null || path.isEmpty() || id == null || id.isEmpty()
+                || format == null || format.isEmpty() || rate <= 0
                 || !reserveWorker()) {
             close(control);
             close(input);
@@ -80,7 +83,7 @@ public final class PluginWorkerService extends Service {
         try {
             worker.execute(() -> {
                 try {
-                    runWorker(controlFd, inputFd, outputFd, path, id, rate);
+                    runWorker(controlFd, inputFd, outputFd, path, id, format, rate);
                 } finally {
                     closeFd(controlFd);
                     closeFd(inputFd);
