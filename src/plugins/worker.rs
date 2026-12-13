@@ -145,7 +145,7 @@ pub fn run(
     let mut packet = [0_u8; MAX_PACKET_BYTES];
     let mut sequence = 0_u64;
 
-    loop {
+    'worker: loop {
         let mut poll_fd = libc::pollfd {
             fd: control_fd,
             events: libc::POLLIN,
@@ -163,24 +163,30 @@ pub fn run(
                 break;
             }
             if poll_fd.revents & libc::POLLIN != 0 {
-                let count =
-                    unsafe { libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0) };
-                if count == 0 {
-                    break;
-                }
-                if count < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.kind() != io::ErrorKind::WouldBlock
-                        && error.kind() != io::ErrorKind::Interrupted
-                    {
+                // Drain the bounded command queue before consuming the matching audio block.
+                // Otherwise a burst of note/parameter events could be split across blocks.
+                loop {
+                    let count = unsafe {
+                        libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0)
+                    };
+                    if count == 0 {
+                        break 'worker;
+                    }
+                    if count < 0 {
+                        let error = io::Error::last_os_error();
+                        if error.kind() == io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        if error.kind() == io::ErrorKind::WouldBlock {
+                            break;
+                        }
                         return Err(format!("read control socket: {error}"));
                     }
-                } else {
                     let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
                     if !handle_control(control_fd, &packet[..count as usize], &mut *plugin)
                         .map_err(|e| format!("control command: {e}"))?
                     {
-                        break;
+                        break 'worker;
                     }
                 }
             }
