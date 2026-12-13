@@ -109,20 +109,42 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
     Ok(true)
 }
 
+fn bounded_text(mut value: String, max_bytes: usize) -> String {
+    if value.len() > max_bytes {
+        let mut end = max_bytes;
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        value.truncate(end);
+    }
+    value
+}
+
 fn plugin_info(plugin: &dyn Plugin) -> WorkerPluginInfo {
+    const MAX_PARAMS: usize = 96;
+    const MAX_NAME_BYTES: usize = 128;
     let descriptor = plugin.desc();
-    let params = (0..plugin.param_count().min(4096))
+    let params = (0..plugin.param_count().min(MAX_PARAMS))
         .filter_map(|index| {
             let info = plugin.param_info(index)?;
-            let value = plugin.param_value(info.id).unwrap_or(info.default);
+            let default = if info.default.is_finite() {
+                info.default.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let value = plugin
+                .param_value(info.id)
+                .filter(|value| value.is_finite())
+                .unwrap_or(default)
+                .clamp(0.0, 1.0);
             Some(WorkerParameterInfo {
                 id: info.id,
-                name: info.name,
-                unit: info.unit,
-                group: info.group,
-                min: info.min,
-                max: info.max,
-                default: info.default,
+                name: bounded_text(info.name, MAX_NAME_BYTES),
+                unit: bounded_text(info.unit, 32),
+                group: bounded_text(info.group, MAX_NAME_BYTES),
+                min: if info.min.is_finite() { info.min } else { 0.0 },
+                max: if info.max.is_finite() { info.max } else { 1.0 },
+                default,
                 value,
                 steps: info.steps,
                 automatable: info.automatable,
@@ -134,9 +156,9 @@ fn plugin_info(plugin: &dyn Plugin) -> WorkerPluginInfo {
         })
         .collect();
     WorkerPluginInfo {
-        name: descriptor.name.clone(),
-        vendor: descriptor.vendor.clone(),
-        version: descriptor.version.clone(),
+        name: bounded_text(descriptor.name.clone(), 256),
+        vendor: bounded_text(descriptor.vendor.clone(), 256),
+        version: bounded_text(descriptor.version.clone(), 256),
         kind: match descriptor.kind {
             Kind::Instrument => 1,
             Kind::Effect => 2,
