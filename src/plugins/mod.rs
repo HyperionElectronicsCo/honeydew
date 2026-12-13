@@ -19,6 +19,8 @@ pub mod android_transport;
 pub mod builtin;
 mod engine;
 pub mod ipc;
+#[cfg(target_os = "android")]
+pub mod worker_host;
 pub(crate) use engine::{begin_callback, lock_stats};
 mod host;
 #[cfg(plugin_host)]
