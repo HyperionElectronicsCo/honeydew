@@ -20,11 +20,11 @@ pub mod builtin;
 mod engine;
 pub mod ipc;
 #[cfg(target_os = "android")]
+mod remote;
+#[cfg(target_os = "android")]
 pub mod worker;
 #[cfg(target_os = "android")]
 pub mod worker_host;
-#[cfg(target_os = "android")]
-mod remote;
 pub(crate) use engine::{begin_callback, lock_stats};
 mod host;
 #[cfg(plugin_host)]
