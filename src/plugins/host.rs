@@ -191,7 +191,10 @@ pub fn rescan_folders(folders: &[String], all: bool) {
     #[cfg(target_os = "android")]
     {
         // Use the canonical HUPB paths in both app-private and USB-accessible app-specific storage.
-        for data in [crate::android::data_dir(), crate::android::external_dir()].into_iter().flatten() {
+        for data in [crate::android::data_dir(), crate::android::external_dir()]
+            .into_iter()
+            .flatten()
+        {
             for folder in super::bridge::android_plugin_dirs(&data) {
                 if let Err(error) = std::fs::create_dir_all(&folder) {
                     eprintln!("plugins: could not prepare {}: {error}", folder.display());
