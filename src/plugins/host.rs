@@ -415,7 +415,7 @@ fn start_instance(
 ) -> Result<SharedPlugin, String> {
     window::catch_x_errors();
     #[cfg(target_os = "android")]
-    if desc.format == Format::Native {
+    if matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
         return super::remote::start(desc, state, rate);
     }
     let lib = file.get()?;
