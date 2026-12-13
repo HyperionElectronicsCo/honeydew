@@ -112,10 +112,7 @@ impl NoteCommand {
     pub const NOTE_ON_BYTES: usize = 9;
 
     pub fn encode_note_on(self) -> Result<[u8; Self::NOTE_ON_BYTES], ProtocolError> {
-        if self.key > 127
-            || !self.velocity.is_finite()
-            || !(0.0..=1.0).contains(&self.velocity)
-        {
+        if self.key > 127 || !self.velocity.is_finite() || !(0.0..=1.0).contains(&self.velocity) {
             return Err(ProtocolError::ReservedBits);
         }
         let mut bytes = [0; Self::NOTE_ON_BYTES];
@@ -631,15 +628,15 @@ mod tests {
         let off = note.encode_note_off().unwrap();
         assert_eq!(NoteCommand::decode_note_off(&off).unwrap(), (64, 60));
         assert!(NoteCommand::decode_note_off(&[0; 4]).is_err());
-        assert!(NoteCommand { key: 128, ..note }
-            .encode_note_on()
-            .is_err());
-        assert!(ParameterCommand {
-            value: f64::NAN,
-            ..parameter
-        }
-        .encode()
-        .is_err());
+        assert!(NoteCommand { key: 128, ..note }.encode_note_on().is_err());
+        assert!(
+            ParameterCommand {
+                value: f64::NAN,
+                ..parameter
+            }
+            .encode()
+            .is_err()
+        );
     }
 
     #[test]
