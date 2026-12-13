@@ -1,23 +1,22 @@
-//! Bounded, versioned wire protocol for the Android plugin worker.
+//! Bounded, versioned wire protocol shared by the Android plugin worker and host.
 //!
-//! This module deliberately has no Android/JNI dependency so its framing and validation can be tested on the host.
-//! It is the contract used by the Binder control plane and the shared-memory audio plane; neither may accept an
-//! unbounded allocation from the worker.
-//!
-//! Audio is planar stereo f32. The shared-memory transport carries the same header followed by exactly
-//! `frames * channels * sizeof(f32)` bytes. Control messages are length-prefixed and capped separately.
+//! The control plane uses length-prefixed frames capped at 64 KiB. Audio packets have a fixed
+//! header, a monotonically increasing sequence number and at most 2048 stereo frames. Decoders
+//! validate all dimensions before allocating or reading payload samples.
 
 use std::fmt;
+use std::mem::size_of;
 
 pub const MAGIC: [u8; 4] = *b"HPI1";
+pub const AUDIO_MAGIC: [u8; 4] = *b"HPA1";
 pub const VERSION: u16 = 1;
 pub const HEADER_BYTES: usize = 32;
+pub const AUDIO_HEADER_BYTES: usize = 20;
 pub const MAX_CONTROL_BYTES: usize = 64 * 1024;
 pub const MAX_AUDIO_FRAMES: usize = 2048;
 pub const AUDIO_CHANNELS: usize = 2;
 pub const MAX_AUDIO_BYTES: usize = MAX_AUDIO_FRAMES * AUDIO_CHANNELS * size_of::<f32>();
 pub const MAX_PACKET_BYTES: usize = HEADER_BYTES + MAX_CONTROL_BYTES;
-pub const AUDIO_HEADER_BYTES: usize = 20;
 pub const MAX_AUDIO_PACKET_BYTES: usize = AUDIO_HEADER_BYTES + MAX_AUDIO_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +92,6 @@ impl Header {
         out[4..6].copy_from_slice(&VERSION.to_le_bytes());
         out[6..8].copy_from_slice(&(self.opcode as u16).to_le_bytes());
         out[8..10].copy_from_slice(&self.flags.to_le_bytes());
-        // bytes 10..12 are reserved and must remain zero.
         out[12..20].copy_from_slice(&self.request_id.to_le_bytes());
         out[20..28].copy_from_slice(&self.sequence.to_le_bytes());
         out[28..32].copy_from_slice(&self.payload_len.to_le_bytes());
@@ -107,17 +105,17 @@ impl Header {
         if bytes[0..4] != MAGIC {
             return Err(ProtocolError::BadMagic);
         }
-        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let version = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
         if version != VERSION {
             return Err(ProtocolError::UnsupportedVersion(version));
         }
         if bytes[10] != 0 || bytes[11] != 0 {
-            return Err(ProtocolError::BadMagic);
+            return Err(ProtocolError::ReservedBits);
         }
-        let opcode = Opcode::try_from(u16::from_le_bytes([bytes[6], bytes[7]]))?;
+        let opcode = Opcode::try_from(u16::from_le_bytes(bytes[6..8].try_into().unwrap()))?;
         Ok(Self {
             opcode,
-            flags: u16::from_le_bytes([bytes[8], bytes[9]]),
+            flags: u16::from_le_bytes(bytes[8..10].try_into().unwrap()),
             request_id: u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
             sequence: u64::from_le_bytes(bytes[20..28].try_into().unwrap()),
             payload_len: u32::from_le_bytes(bytes[28..32].try_into().unwrap()),
@@ -125,7 +123,6 @@ impl Header {
     }
 }
 
-/// A validated control frame. The payload is copied only after its declared size has passed the cap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlFrame {
     pub header: Header,
@@ -133,22 +130,42 @@ pub struct ControlFrame {
 }
 
 impl ControlFrame {
-    pub fn new(opcode: Opcode, request_id: u64, sequence: u64, payload: Vec<u8>) -> Result<Self, ProtocolError> {
+    pub fn new(
+        opcode: Opcode,
+        request_id: u64,
+        sequence: u64,
+        payload: Vec<u8>,
+    ) -> Result<Self, ProtocolError> {
         if payload.len() > MAX_CONTROL_BYTES {
-            return Err(ProtocolError::PayloadTooLarge { actual: payload.len(), limit: MAX_CONTROL_BYTES });
+            return Err(ProtocolError::PayloadTooLarge {
+                actual: payload.len(),
+                limit: MAX_CONTROL_BYTES,
+            });
         }
         Ok(Self {
-            header: Header { opcode, flags: 0, request_id, sequence, payload_len: payload.len() as u32 },
+            header: Header {
+                opcode,
+                flags: 0,
+                request_id,
+                sequence,
+                payload_len: payload.len() as u32,
+            },
             payload,
         })
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
         if self.payload.len() > MAX_CONTROL_BYTES {
-            return Err(ProtocolError::PayloadTooLarge { actual: self.payload.len(), limit: MAX_CONTROL_BYTES });
+            return Err(ProtocolError::PayloadTooLarge {
+                actual: self.payload.len(),
+                limit: MAX_CONTROL_BYTES,
+            });
         }
         if self.header.payload_len as usize != self.payload.len() {
-            return Err(ProtocolError::LengthMismatch { declared: self.header.payload_len as usize, actual: self.payload.len() });
+            return Err(ProtocolError::LengthMismatch {
+                declared: self.header.payload_len as usize,
+                actual: self.payload.len(),
+            });
         }
         let mut out = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         out.extend_from_slice(&self.header.encode());
@@ -160,17 +177,25 @@ impl ControlFrame {
         let header = Header::decode(bytes)?;
         let len = header.payload_len as usize;
         if len > MAX_CONTROL_BYTES {
-            return Err(ProtocolError::PayloadTooLarge { actual: len, limit: MAX_CONTROL_BYTES });
+            return Err(ProtocolError::PayloadTooLarge {
+                actual: len,
+                limit: MAX_CONTROL_BYTES,
+            });
         }
         let actual = bytes.len().saturating_sub(HEADER_BYTES);
-        if bytes.len() < HEADER_BYTES || actual != len {
-            return Err(ProtocolError::LengthMismatch { declared: len, actual });
+        if actual != len {
+            return Err(ProtocolError::LengthMismatch {
+                declared: len,
+                actual,
+            });
         }
-        Ok(Self { header, payload: bytes[HEADER_BYTES..].to_vec() })
+        Ok(Self {
+            header,
+            payload: bytes[HEADER_BYTES..].to_vec(),
+        })
     }
 }
 
-/// Audio block metadata. Samples are interleaved L/R in the wire representation to keep one contiguous bounded span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioHeader {
     pub sequence: u64,
@@ -192,47 +217,71 @@ impl AudioHeader {
     }
 }
 
-/// Encode a bounded stereo block. Non-finite values are replaced with silence before crossing the process boundary.
 pub fn encode_audio(header: AudioHeader, samples: &[f32]) -> Result<Vec<u8>, ProtocolError> {
     let count = header.validate()?;
     if samples.len() != count {
-        return Err(ProtocolError::LengthMismatch { declared: count, actual: samples.len() });
+        return Err(ProtocolError::LengthMismatch {
+            declared: count,
+            actual: samples.len(),
+        });
     }
-    let mut out = Vec::with_capacity(16 + samples.len() * size_of::<f32>());
-    out.extend_from_slice(&header.sequence.to_le_bytes());
+    let mut out = Vec::with_capacity(AUDIO_HEADER_BYTES + samples.len() * size_of::<f32>());
+    out.extend_from_slice(&AUDIO_MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&header.frames.to_le_bytes());
     out.push(header.channels);
-    out.push(0);
+    out.extend_from_slice(&[0; 3]);
+    out.extend_from_slice(&header.sequence.to_le_bytes());
     for sample in samples {
-        let value = if sample.is_finite() { *sample } else { 0.0 };
-        out.extend_from_slice(&value.to_le_bytes());
+        out.extend_from_slice(&(if sample.is_finite() { *sample } else { 0.0 }).to_le_bytes());
     }
     debug_assert!(out.len() <= MAX_AUDIO_PACKET_BYTES);
     Ok(out)
 }
 
-/// Decode an audio block after checking its fixed-size metadata and exact payload length.
-pub fn decode_audio(bytes: &[u8], expected_sequence: u64) -> Result<(AudioHeader, Vec<f32>), ProtocolError> {
-    if bytes.len() < 12 {
+pub fn decode_audio(
+    bytes: &[u8],
+    expected_sequence: u64,
+) -> Result<(AudioHeader, Vec<f32>), ProtocolError> {
+    if bytes.len() < AUDIO_HEADER_BYTES {
         return Err(ProtocolError::Truncated);
     }
+    if bytes[0..4] != AUDIO_MAGIC {
+        return Err(ProtocolError::BadMagic);
+    }
+    let version = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+    if version != VERSION {
+        return Err(ProtocolError::UnsupportedVersion(version));
+    }
+    if bytes[9..12] != [0; 3] {
+        return Err(ProtocolError::ReservedBits);
+    }
     let header = AudioHeader {
-        sequence: u64::from_le_bytes(bytes[0..8].try_into().unwrap()),
-        frames: u16::from_le_bytes(bytes[8..10].try_into().unwrap()),
-        channels: bytes[10],
+        frames: u16::from_le_bytes(bytes[6..8].try_into().unwrap()),
+        channels: bytes[8],
+        sequence: u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
     };
     if header.sequence != expected_sequence {
-        return Err(ProtocolError::SequenceMismatch { expected: expected_sequence, actual: header.sequence });
+        return Err(ProtocolError::SequenceMismatch {
+            expected: expected_sequence,
+            actual: header.sequence,
+        });
     }
     let count = header.validate()?;
     let expected = AUDIO_HEADER_BYTES + count * size_of::<f32>();
     if bytes.len() != expected {
-        return Err(ProtocolError::LengthMismatch { declared: expected, actual: bytes.len() });
+        return Err(ProtocolError::LengthMismatch {
+            declared: expected,
+            actual: bytes.len(),
+        });
     }
-    let samples = bytes[AUDIO_HEADER_BYTES..].chunks_exact(4).map(|v| {
-        let sample = f32::from_le_bytes(v.try_into().unwrap());
-        if sample.is_finite() { sample } else { 0.0 }
-    }).collect();
+    let samples = bytes[AUDIO_HEADER_BYTES..]
+        .chunks_exact(size_of::<f32>())
+        .map(|chunk| {
+            let sample = f32::from_le_bytes(chunk.try_into().unwrap());
+            if sample.is_finite() { sample } else { 0.0 }
+        })
+        .collect();
     Ok((header, samples))
 }
 
@@ -257,27 +306,47 @@ mod tests {
         assert_eq!(ControlFrame::decode(&frame), Err(ProtocolError::BadMagic));
         let mut frame = ControlFrame::new(Opcode::Hello, 1, 0, vec![]).unwrap().encode().unwrap();
         frame[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(matches!(ControlFrame::decode(&frame), Err(ProtocolError::PayloadTooLarge { .. })));
+        assert!(matches!(
+            ControlFrame::decode(&frame),
+            Err(ProtocolError::PayloadTooLarge { .. })
+        ));
     }
 
     #[test]
     fn audio_round_trip_checks_sequence_and_dimensions() {
-        let header = AudioHeader { sequence: 9, frames: 2, channels: 2 };
+        let header = AudioHeader {
+            sequence: 9,
+            frames: 2,
+            channels: 2,
+        };
         let bytes = encode_audio(header, &[0.25, -0.25, f32::NAN, f32::INFINITY]).unwrap();
         let (decoded, samples) = decode_audio(&bytes, 9).unwrap();
         assert_eq!(decoded, header);
         assert_eq!(samples, vec![0.25, -0.25, 0.0, 0.0]);
-        assert!(matches!(decode_audio(&bytes, 10), Err(ProtocolError::SequenceMismatch { .. })));
+        assert!(matches!(
+            decode_audio(&bytes, 10),
+            Err(ProtocolError::SequenceMismatch { .. })
+        ));
     }
 
     #[test]
     fn audio_rejects_oversized_or_wrong_channel_blocks() {
         assert!(matches!(
-            (AudioHeader { sequence: 0, frames: (MAX_AUDIO_FRAMES + 1) as u16, channels: 2 }).validate(),
+            (AudioHeader {
+                sequence: 0,
+                frames: (MAX_AUDIO_FRAMES + 1) as u16,
+                channels: 2
+            })
+            .validate(),
             Err(ProtocolError::InvalidAudioFrames(_))
         ));
         assert!(matches!(
-            (AudioHeader { sequence: 0, frames: 32, channels: 1 }).validate(),
+            (AudioHeader {
+                sequence: 0,
+                frames: 32,
+                channels: 1
+            })
+            .validate(),
             Err(ProtocolError::InvalidAudioChannels(_))
         ));
     }
