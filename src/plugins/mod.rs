@@ -15,6 +15,8 @@ pub mod bridge;
 #[rustfmt::skip]
 mod native;
 #[cfg(target_os = "android")]
+pub mod worker;
+#[cfg(target_os = "android")]
 pub mod android_transport;
 pub mod builtin;
 mod engine;
