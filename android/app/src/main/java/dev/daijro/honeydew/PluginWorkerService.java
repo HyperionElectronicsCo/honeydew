@@ -89,7 +89,7 @@ public final class PluginWorkerService extends Service {
                 try {
                     int result = runWorker(controlFd, inputFd, outputFd, path, id, format, rate);
                     HoneydewDiagnostics.log("INFO", "Native worker returned for " + id + " with code " + result);
-                } catch (Throwable error) {
+                } catch (RuntimeException | Error error) {
                     HoneydewDiagnostics.log("ERROR", "Uncaught Java/JNI failure while running plugin " + id, error);
                     throw error;
                 } finally {

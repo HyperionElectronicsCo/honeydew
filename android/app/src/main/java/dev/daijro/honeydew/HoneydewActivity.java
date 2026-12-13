@@ -93,7 +93,7 @@ public final class HoneydewActivity extends NativeActivity {
         // Publish physical density before NativeActivity starts the Rust app thread.
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
-        HoneydewDiagnostics.log("INFO", "HoneydewActivity.onCreate; version=" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        HoneydewDiagnostics.log("INFO", "HoneydewActivity.onCreate");
         hideSystemBars();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup
