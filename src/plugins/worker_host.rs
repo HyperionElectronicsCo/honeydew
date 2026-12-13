@@ -21,6 +21,7 @@ pub struct WorkerSession {
     output: SharedRingMapping,
     next_sequence: u64,
     request_id: u64,
+    metadata: Option<WorkerPluginInfo>,
 }
 
 impl WorkerSession {
@@ -81,12 +82,13 @@ impl WorkerSession {
             output,
             next_sequence: 0,
             request_id: 1,
+            metadata: None,
         };
-        session.handshake()?;
+        session.metadata = Some(session.handshake()?);
         Ok(session)
     }
 
-    fn handshake(&mut self) -> Result<(), String> {
+    fn handshake(&mut self) -> Result<WorkerPluginInfo, String> {
         let hello = ControlFrame::new(Opcode::Hello, self.request_id, 0, Vec::new())
             .map_err(|e| format!("build worker handshake: {e}"))?;
         self.send(&hello)?;
@@ -147,8 +149,10 @@ impl WorkerSession {
             {
                 return Err("plugin worker returned an unexpected handshake response".into());
             }
+            let metadata = serde_json::from_slice(&response.payload)
+                .map_err(|error| format!("invalid worker metadata: {error}"))?;
             self.request_id = self.request_id.wrapping_add(1);
-            return Ok(());
+            return Ok(metadata);
         }
     }
 
@@ -254,6 +258,11 @@ impl WorkerSession {
     /// Reads the result for a sequence into caller-owned storage.
     pub fn receive_audio(&self, sequence: u64, samples: &mut [f32]) -> Option<AudioHeader> {
         self.output.ring().pop(sequence, samples).ok().flatten()
+    }
+
+    /// Plugin descriptor and parameter metadata returned by the worker handshake.
+    pub fn metadata(&self) -> Option<&WorkerPluginInfo> {
+        self.metadata.as_ref()
     }
 
     /// Whether the worker's control socket remains connected.
