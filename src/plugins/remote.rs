@@ -23,7 +23,12 @@ pub fn start(
         .path
         .to_str()
         .ok_or_else(|| "plugin path is not valid UTF-8".to_string())?;
-    let session = WorkerSession::start(path, &descriptor.id, descriptor.format.as_str(), sample_rate)?;
+    let session = WorkerSession::start(
+        path,
+        &descriptor.id,
+        descriptor.format.as_str(),
+        sample_rate,
+    )?;
     let metadata = session
         .metadata()
         .cloned()
@@ -46,7 +51,10 @@ pub fn start(
         );
     }
     if !plugin.activate(sample_rate) {
-        return Err(format!("{} could not start in the plugin worker", descriptor.name));
+        return Err(format!(
+            "{} could not start in the plugin worker",
+            descriptor.name
+        ));
     }
     let shared: SharedPlugin = Arc::new(Mutex::new(plugin));
     Ok(shared)
@@ -127,16 +135,9 @@ impl RemotePlugin {
         }
 
         for frame in 0..frames {
-            self.input[frame * AUDIO_CHANNELS] = if effect {
-                finite(left[frame])
-            } else {
-                0.0
-            };
-            self.input[frame * AUDIO_CHANNELS + 1] = if effect {
-                finite(right[frame])
-            } else {
-                0.0
-            };
+            self.input[frame * AUDIO_CHANNELS] = if effect { finite(left[frame]) } else { 0.0 };
+            self.input[frame * AUDIO_CHANNELS + 1] =
+                if effect { finite(right[frame]) } else { 0.0 };
         }
 
         let sequence = self.submitted_sequence;
@@ -168,7 +169,10 @@ impl RemotePlugin {
 
 impl Instrument for RemotePlugin {
     fn note_on(&mut self, offset: u32, key: u8, velocity: f32) {
-        if !self.session.note_on(offset, key.min(127), velocity.clamp(0.0, 1.0)) {
+        if !self
+            .session
+            .note_on(offset, key.min(127), velocity.clamp(0.0, 1.0))
+        {
             self.stopped = !self.session.is_alive();
         }
     }
