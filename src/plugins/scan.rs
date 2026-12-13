@@ -5,9 +5,10 @@
 // `plugins::load_file`), without its preferences, native plugins and built-in plugin list; the cache is kept in
 // Honeydew's settings store, and the yabridge / vstbridge folders join the standard ones.
 
-//! Finding plugin files and scanning them. Each file is loaded in a scanner process (this program run with
-//! [`ARG`]), so that a plugin that crashes, hangs or opens a window while it loads cannot harm the app; the results
-//! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
+//! Finding plugin files and scanning them. On desktop, each file is loaded in a scanner process (this program run with
+//! [`ARG`]), so that a plugin that crashes, hangs or opens a window while it loads cannot harm the app. Android scans
+//! on a background thread and stages external modules into app-private storage before loading. The results are cached
+//! by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -525,6 +526,7 @@ fn parse(line: &str) -> Scanned {
 
 /// Copies a plugin file or bundle while preserving its directory structure. Symlinks are rejected so
 /// an external plugin cannot redirect the staging copy outside the selected bundle.
+#[cfg(any(target_os = "android", test))]
 fn copy_plugin_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
@@ -590,8 +592,12 @@ fn make_android_plugin_code_executable(path: &Path) -> Result<(), String> {
     {
         let mut permissions = metadata.permissions();
         permissions.set_mode(0o755);
-        std::fs::set_permissions(path, permissions)
-            .map_err(|error| format!("{}: cannot set plugin module permissions: {error}", path.display()))?;
+        std::fs::set_permissions(path, permissions).map_err(|error| {
+            format!(
+                "{}: cannot set plugin module permissions: {error}",
+                path.display()
+            )
+        })?;
     }
     Ok(())
 }
@@ -615,8 +621,12 @@ pub(super) fn stage_android_plugin(path: &Path, format: Format) -> Result<PathBu
 
     let app_data = crate::ui::main_menu::app_data_dir()
         .ok_or_else(|| "Honeydew's internal plugin staging directory is unavailable".to_string())?;
-    std::fs::create_dir_all(&app_data)
-        .map_err(|error| format!("{}: cannot create app data directory: {error}", app_data.display()))?;
+    std::fs::create_dir_all(&app_data).map_err(|error| {
+        format!(
+            "{}: cannot create app data directory: {error}",
+            app_data.display()
+        )
+    })?;
     let app_data = std::fs::canonicalize(&app_data).unwrap_or(app_data);
     let module = android_plugin_module(&source, format)?;
     let module_metadata = std::fs::metadata(&module)
@@ -645,11 +655,19 @@ pub(super) fn stage_android_plugin(path: &Path, format: Format) -> Result<PathBu
         .lock()
         .map_err(|error| format!("plugin staging lock is poisoned: {error}"))?;
     if !target.exists() {
-        std::fs::create_dir_all(&staging_root)
-            .map_err(|error| format!("{}: cannot create plugin staging folder: {error}", staging_root.display()))?;
+        std::fs::create_dir_all(&staging_root).map_err(|error| {
+            format!(
+                "{}: cannot create plugin staging folder: {error}",
+                staging_root.display()
+            )
+        })?;
         if version_dir.exists() {
-            std::fs::remove_dir_all(&version_dir)
-                .map_err(|error| format!("{}: cannot replace stale staged plugin: {error}", version_dir.display()))?;
+            std::fs::remove_dir_all(&version_dir).map_err(|error| {
+                format!(
+                    "{}: cannot replace stale staged plugin: {error}",
+                    version_dir.display()
+                )
+            })?;
         }
         let temporary = staging_root.join(format!(
             ".stage-{}-{}",
@@ -657,11 +675,19 @@ pub(super) fn stage_android_plugin(path: &Path, format: Format) -> Result<PathBu
             STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         if temporary.exists() {
-            std::fs::remove_dir_all(&temporary)
-                .map_err(|error| format!("{}: cannot clear temporary stage: {error}", temporary.display()))?;
+            std::fs::remove_dir_all(&temporary).map_err(|error| {
+                format!(
+                    "{}: cannot clear temporary stage: {error}",
+                    temporary.display()
+                )
+            })?;
         }
-        std::fs::create_dir_all(&temporary)
-            .map_err(|error| format!("{}: cannot create temporary stage: {error}", temporary.display()))?;
+        std::fs::create_dir_all(&temporary).map_err(|error| {
+            format!(
+                "{}: cannot create temporary stage: {error}",
+                temporary.display()
+            )
+        })?;
         std::fs::write(
             temporary.join(STAGE_MARKER),
             "Honeydew Android plugin stage v1",
@@ -669,21 +695,30 @@ pub(super) fn stage_android_plugin(path: &Path, format: Format) -> Result<PathBu
         .map_err(|error| format!("{}: cannot mark plugin stage: {error}", temporary.display()))?;
         if let Err(error) = copy_plugin_tree(&source, &temporary.join(name)) {
             let _ = std::fs::remove_dir_all(&temporary);
-            return Err(format!("{}: cannot stage plugin bundle: {error}", source.display()));
+            return Err(format!(
+                "{}: cannot stage plugin bundle: {error}",
+                source.display()
+            ));
         }
         if let Err(error) = std::fs::rename(&temporary, &version_dir) {
             if target.exists() {
                 let _ = std::fs::remove_dir_all(&temporary);
             } else {
                 let _ = std::fs::remove_dir_all(&temporary);
-                return Err(format!("{}: cannot publish staged plugin: {error}", target.display()));
+                return Err(format!(
+                    "{}: cannot publish staged plugin: {error}",
+                    target.display()
+                ));
             }
         }
     }
     make_android_plugin_code_executable(&target)?;
     let staged_module = android_plugin_module(&target, format)?;
     if !staged_module.is_file() {
-        return Err(format!("{}: staged plugin module is missing", staged_module.display()));
+        return Err(format!(
+            "{}: staged plugin module is missing",
+            staged_module.display()
+        ));
     }
     Ok(target)
 }
@@ -772,7 +807,6 @@ pub fn child_main(args: &[String]) -> ! {
     }
     std::process::exit(0)
 }
-
 
 #[cfg(test)]
 mod tests {

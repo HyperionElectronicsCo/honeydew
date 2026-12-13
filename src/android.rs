@@ -589,7 +589,6 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onPluginFolderP
     }
 }
 
-
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLibraryFolderPicked(
     mut env: jni::JNIEnv<'_>,

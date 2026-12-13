@@ -64,9 +64,10 @@ The worker process contains faults after an instance has been launched.
 
 The current Indigenous Orchestra Android VST3 source artifact is
 [available from its build run](https://github.com/HyperionElectronicsCo/IndigenousOrchestra_OBCT/actions/runs/49137604049/artifacts/16685787781).
-The Android CI can validate and publish that test bundle from the `IndigenousOrchestra_OBCT` repository. Configure
-the Honeydew Actions secret `OBCT_ARTIFACT_TOKEN` with a fine-grained token granting **Actions: Read** on that
-repository. The CI checks the bundle's
+If the CI fixture step is skipped, download that outer ZIP, extract it, then extract
+`IndigenousOrchestra_OBCT-Android-ARM64.zip` to obtain the `.vst3` bundle. For automatic CI download and publication,
+configure the Honeydew Actions secret `OBCT_ARTIFACT_TOKEN` with a fine-grained token granting **Actions: Read** on
+the `IndigenousOrchestra_OBCT` repository. The CI checks the bundle's
 `Contents/aarch64-android` module, AArch64 ELF header, `GetPluginFactory` export and Android system-library
 dependencies, then uploads a separate `indigenous-orchestra-android-vst3-test` artifact. Without the secret,
 the fixture step warns and skips; it does not fail the APK build or claim the VST3 was tested.
