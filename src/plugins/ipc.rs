@@ -432,7 +432,7 @@ impl SharedAudioRing {
                 return Err(RingError::InvalidBlock(ProtocolErrorTag::SampleCount));
             }
             if output.len() < count {
-                slot.state.store(SLOT_FREE, std::sync::atomic::Ordering::Release);
+                slot.state.store(SLOT_READY, std::sync::atomic::Ordering::Release);
                 return Err(RingError::OutputTooSmall { required: count, actual: output.len() });
             }
             // SAFETY: this consumer owns the slot while its state is SLOT_READING.
@@ -450,7 +450,7 @@ impl SharedAudioRing {
     }
 }
 
-impl Default for SharedAudioRing {
+/// Required mapping length for one shared audio ring, including alignment padding.\npub const fn shared_audio_ring_bytes() -> usize {\n    size_of::<SharedAudioRing>()\n}\n\nimpl Default for SharedAudioRing {
     fn default() -> Self {
         Self::new()
     }
