@@ -100,7 +100,7 @@ impl ParameterCommand {
 }
 
 /// Metadata returned during the worker handshake. It is control-plane data, never used in audio callbacks.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorkerPluginInfo {
     pub name: String,
     pub vendor: String,
@@ -112,7 +112,7 @@ pub struct WorkerPluginInfo {
     pub params: Vec<WorkerParameterInfo>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorkerParameterInfo {
     pub id: u32,
     pub name: String,
@@ -667,6 +667,40 @@ mod tests {
             }
             .encode()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn worker_metadata_round_trips_through_the_bounded_control_encoding() {
+        let metadata = WorkerPluginInfo {
+            name: "Example Instrument".into(),
+            vendor: "Example Vendor".into(),
+            version: "1.0".into(),
+            kind: 1,
+            latency: 32,
+            sidechain: false,
+            params: vec![WorkerParameterInfo {
+                id: 7,
+                name: "Gain".into(),
+                unit: "dB".into(),
+                group: "Output".into(),
+                min: -60.0,
+                max: 12.0,
+                default: 0.5,
+                value: 0.75,
+                steps: 0,
+                automatable: true,
+                read_only: false,
+                hidden: false,
+                bypass: false,
+                enumerated: false,
+            }],
+        };
+        let payload = serde_json::to_vec(&metadata).unwrap();
+        assert!(payload.len() <= MAX_CONTROL_BYTES);
+        assert_eq!(
+            serde_json::from_slice::<WorkerPluginInfo>(&payload).unwrap(),
+            metadata
         );
     }
 
