@@ -15,6 +15,11 @@ android {
     buildToolsVersion = '36.0.0'
     ndkVersion = '28.0.13004108'
 
+    // The isolated plugin worker uses a Binder interface to transfer file descriptors safely.
+    buildFeatures {
+        aidl = true
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
