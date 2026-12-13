@@ -148,10 +148,6 @@ pub fn inspect(path: &Path) -> Result<PluginArtifact, std::io::Error> {
             Compatibility::NotAPluginBinary,
             "The artifact is not an ELF shared library; bundles and archives must be unpacked before inspection.".into(),
         ),
-        _ => (
-            Compatibility::WrongArchitecture,
-            "The binary architecture is not supported by this Android ARM64 build.".into(),
-        ),
     };
     Ok(PluginArtifact {
         path: path.to_owned(),
