@@ -1,8 +1,12 @@
 name: Android ARM64 CI
 
 on:
-  # Pull requests cover branch updates without also launching a duplicate push run.
+  # Run once when a PR is opened; subsequent branch updates use the push trigger.
   pull_request:
+    types: [opened, reopened]
+  push:
+    branches:
+      - feature/hupb-android-plugin-bridge
   # Manual runs remain available for diagnostics and release-candidate checks.
   workflow_dispatch:
 
@@ -106,14 +110,14 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
           llvm_readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           header=$("$llvm_readelf" -h "$module")
-          printf '%s\n' "$header" | grep -q 'Class:.*ELF64'
-          printf '%s\n' "$header" | grep -q 'Machine:.*AArch64'
+          printf '%s\\n' "$header" | grep -q 'Class:.*ELF64'
+          printf '%s\\n' "$header" | grep -q 'Machine:.*AArch64'
           symbols=$("$llvm_readelf" --dyn-syms --wide "$module")
-          printf '%s\n' "$symbols" | grep -q 'GetPluginFactory'
-          printf '%s\n' "$symbols" | grep -q 'ModuleEntry'
-          needed=$("$llvm_readelf" -d "$module" | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')
+          printf '%s\\n' "$symbols" | grep -q 'GetPluginFactory'
+          printf '%s\\n' "$symbols" | grep -q 'ModuleEntry'
+          needed=$("$llvm_readelf" -d "$module" | sed -n 's/.*Shared library: \\[\\(.*\\)\\].*/\\1/p')
           test -n "$needed"
-          if printf '%s\n' "$needed" | grep -Ev '^(libc|libm|libdl)\.so$'; then
+          if printf '%s\\n' "$needed" | grep -Ev '^(libc|libm|libdl)\\.so$'; then
             echo "::error::The test VST3 has a dependency outside Android's supported system libraries."
             exit 1
           fi
