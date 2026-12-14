@@ -258,9 +258,7 @@ pub fn run(
         // Consume one packet per wake. In particular, each Process notification must
         // consume exactly one matching ring block; draining a burst and popping only
         // once loses the wakeups for the remaining blocks.
-        let count = unsafe {
-            libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0)
-        };
+        let count = unsafe { libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0) };
         if count == 0 {
             break 'worker;
         }
@@ -274,8 +272,8 @@ pub fn run(
             return Err(format!("read control socket: {error}"));
         }
         let packet = &packet[..count as usize];
-        let process_audio = ControlFrame::decode(packet)
-            .is_ok_and(|frame| frame.header.opcode == Opcode::Process);
+        let process_audio =
+            ControlFrame::decode(packet).is_ok_and(|frame| frame.header.opcode == Opcode::Process);
         let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
         if !handle_control(control_fd, packet, &mut *plugin)
             .map_err(|e| format!("control command: {e}"))?
