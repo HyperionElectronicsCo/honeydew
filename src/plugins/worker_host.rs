@@ -105,7 +105,9 @@ impl WorkerSession {
         let hello = ControlFrame::new(Opcode::Hello, request_id, 0, Vec::new())
             .map_err(|e| format!("build worker handshake: {e}"))?;
         self.send(&hello)?;
-        let deadline = Instant::now() + Duration::from_secs(8);
+        // Plugin discovery, dynamic loading and activation can take several seconds on Android ARM64.
+        // Keep startup bounded, but do not mistake a slow first load for a dead worker.
+        let deadline = Instant::now() + Duration::from_secs(45);
         let mut packet = [0_u8; MAX_PACKET_BYTES];
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
