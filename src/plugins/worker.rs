@@ -238,47 +238,53 @@ pub fn run(
             events: libc::POLLIN,
             revents: 0,
         };
-        // Process notifications wake the worker immediately. Keep a short timeout as a
-        // safety net: a burst can be drained in one control pass while multiple audio
-        // blocks remain queued in shared memory, and those blocks must still be consumed.
-        let ready = unsafe { libc::poll(&mut poll_fd, 1, 1) };
+        // Every published audio block has its own SOCK_SEQPACKET Process notification.
+        // Wait for that notification instead of imposing a timer on the audio worker.
+        let ready = unsafe { libc::poll(&mut poll_fd, 1, -1) };
         if ready < 0 {
             let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(format!("poll control socket: {error}"));
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
-        } else if ready > 0 {
-            if poll_fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-                break;
+            return Err(format!("poll control socket: {error}"));
+        }
+        if poll_fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            break;
+        }
+        if poll_fd.revents & libc::POLLIN == 0 {
+            continue;
+        }
+
+        // Consume one packet per wake. In particular, each Process notification must
+        // consume exactly one matching ring block; draining a burst and popping only
+        // once loses the wakeups for the remaining blocks.
+        let count = unsafe {
+            libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0)
+        };
+        if count == 0 {
+            break 'worker;
+        }
+        if count < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted
+                || error.kind() == io::ErrorKind::WouldBlock
+            {
+                continue;
             }
-            if poll_fd.revents & libc::POLLIN != 0 {
-                // Drain the bounded command queue before consuming the matching audio block.
-                // Otherwise a burst of note/parameter events could be split across blocks.
-                loop {
-                    let count = unsafe {
-                        libc::recv(control_fd, packet.as_mut_ptr().cast(), packet.len(), 0)
-                    };
-                    if count == 0 {
-                        break 'worker;
-                    }
-                    if count < 0 {
-                        let error = io::Error::last_os_error();
-                        if error.kind() == io::ErrorKind::Interrupted {
-                            continue;
-                        }
-                        if error.kind() == io::ErrorKind::WouldBlock {
-                            break;
-                        }
-                        return Err(format!("read control socket: {error}"));
-                    }
-                    let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
-                    if !handle_control(control_fd, &packet[..count as usize], &mut *plugin)
-                        .map_err(|e| format!("control command: {e}"))?
-                    {
-                        break 'worker;
-                    }
-                }
-            }
+            return Err(format!("read control socket: {error}"));
+        }
+        let packet = &packet[..count as usize];
+        let process_audio = ControlFrame::decode(packet)
+            .is_ok_and(|frame| frame.header.opcode == Opcode::Process);
+        let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
+        if !handle_control(control_fd, packet, &mut *plugin)
+            .map_err(|e| format!("control command: {e}"))?
+        {
+            break 'worker;
+        }
+        drop(plugin);
+        if !process_audio {
+            continue;
         }
 
         let Some(header) = input
