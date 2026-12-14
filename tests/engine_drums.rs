@@ -674,7 +674,7 @@ fn a_huge_beat_offset_still_builds() {
 
 #[test]
 fn str1_stretch_mode_ratio_and_pitch_reach_the_pad() {
-    // A phase-vocoder stretch does not preserve a constant DC offset; use a tone to test its rendered tail.
+    // A phase-vocoder stretch does not preserve a constant DC offset; the 441 Hz tone tests its rendered tail.
     let mut song = kit(&["sine"]);
     hits(&mut song, [hit(0, 0)]);
     slots(&mut song)[0].file.stretch_ratio = 2.0;
