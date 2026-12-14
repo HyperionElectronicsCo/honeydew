@@ -238,9 +238,10 @@ pub fn run(
             events: libc::POLLIN,
             revents: 0,
         };
-        // Audio submissions send a nonblocking Process notification after publishing
-        // their shared-memory block, so the worker can sleep without a polling delay.
-        let ready = unsafe { libc::poll(&mut poll_fd, 1, -1) };
+        // Process notifications wake the worker immediately. Keep a short timeout as a
+        // safety net: a burst can be drained in one control pass while multiple audio
+        // blocks remain queued in shared memory, and those blocks must still be consumed.
+        let ready = unsafe { libc::poll(&mut poll_fd, 1, 1) };
         if ready < 0 {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
