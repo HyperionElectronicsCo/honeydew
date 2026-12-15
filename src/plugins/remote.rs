@@ -68,6 +68,7 @@ struct RemotePlugin {
     input: Vec<f32>,
     output: Vec<f32>,
     submitted_sequence: u64,
+    next_output_sequence: u64,
     sample_rate: u32,
     stopped: bool,
 }
@@ -92,6 +93,7 @@ impl RemotePlugin {
             input: vec![0.0; MAX_AUDIO_SAMPLES],
             output: vec![0.0; MAX_AUDIO_SAMPLES],
             submitted_sequence: 0,
+            next_output_sequence: 0,
             sample_rate,
             stopped: false,
         }
@@ -140,25 +142,34 @@ impl RemotePlugin {
                 if effect { finite(right[frame]) } else { 0.0 };
         }
 
-        let sequence = self.submitted_sequence;
+        // Consume the oldest outstanding result, not merely the immediately preceding block.
+        // A worker running in another Android process can miss a single callback deadline; advancing
+        // the expected sequence on a miss would permanently discard that block and every later one.
+        let mut rendered = false;
+        if let Some(header) = self
+            .session
+            .receive_audio(self.next_output_sequence, &mut self.output)
+        {
+            self.next_output_sequence = self.next_output_sequence.wrapping_add(1);
+            if usize::from(header.frames) == frames {
+                for frame in 0..frames {
+                    left[frame] = self.output[frame * AUDIO_CHANNELS];
+                    right[frame] = self.output[frame * AUDIO_CHANNELS + 1];
+                }
+                rendered = true;
+            }
+        }
+
         if self
             .session
             .submit_audio(frames, &self.input[..frames * AUDIO_CHANNELS])
         {
             self.submitted_sequence = self.submitted_sequence.wrapping_add(1);
-            if sequence > 0 {
-                if let Some(header) = self.session.receive_audio(sequence - 1, &mut self.output) {
-                    if usize::from(header.frames) == frames {
-                        for frame in 0..frames {
-                            left[frame] = self.output[frame * AUDIO_CHANNELS];
-                            right[frame] = self.output[frame * AUDIO_CHANNELS + 1];
-                        }
-                        return;
-                    }
-                }
-            }
         }
 
+        if rendered {
+            return;
+        }
         if !effect {
             left.fill(0.0);
             right.fill(0.0);
