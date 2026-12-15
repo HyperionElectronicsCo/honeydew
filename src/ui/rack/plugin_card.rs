@@ -64,8 +64,10 @@ pub(super) fn show(
     // The status line, left; the page buttons, right. The plugin's own editor window opens with the card header's
     // pop-out button.
     let mut right = row.right();
-    let plugin = module.file.plugin.as_deref();
-    let obct_ranges = plugin
+    // Keep an owned plugin handle so rendering can mutably access module parameters.
+    let plugin = module.file.plugin.clone();
+    let plugin_ref = plugin.as_deref();
+    let obct_ranges = plugin_ref
         .filter(|p| {
             p.params.iter().any(|param| {
                 param.name.starts_with("Osc 1")
@@ -94,7 +96,7 @@ pub(super) fn show(
         }
         right -= 2.0 * PAGE_W * u;
     }
-    let status = match (&state, plugin) {
+    let status = match (&state, plugin_ref) {
         (_, None) => "No plugin".to_owned(),
         (Some(State::Missing(why)), _) => why.clone(),
         (_, Some(p)) => match &live {
@@ -143,7 +145,7 @@ pub(super) fn show(
 
     // OBCT CLAP and VST3 share the same sectioned ring-knob panel. Other plugins retain
     // the generic slider editor.
-    if let (Some(p), Some(ranges)) = (plugin, obct_ranges.as_deref()) {
+    if let (Some(p), Some(ranges)) = (plugin_ref, obct_ranges.as_deref()) {
         return show_obct_panel(
             ui, cx, content, row, channel_id, module, card, ink, p, ranges,
         );
@@ -151,7 +153,7 @@ pub(super) fn show(
 
     // The params of the generic plugin page.
     let (mut changed, mut pressed) = (Vec::new(), None);
-    let names: Vec<(String, f32)> = plugin
+    let names: Vec<(String, f32)> = plugin_ref
         .into_iter()
         .flat_map(|p| p.params.iter().map(|p| (p.name.clone(), p.default)))
         .collect();
