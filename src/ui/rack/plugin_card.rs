@@ -64,10 +64,22 @@ pub(super) fn show(
     // The status line, left; the page buttons, right. The plugin's own editor window opens with the card header's
     // pop-out button.
     let mut right = row.right();
+    let plugin = module.file.plugin.as_deref();
+    let obct_ranges = plugin
+        .filter(|p| {
+            p.params.iter().any(|param| {
+                param.name.starts_with("Osc 1")
+                    || param.name.starts_with("Osc 2")
+                    || param.name.starts_with("Osc 3")
+            })
+        })
+        .map(|p| obct_page_ranges(p, content, u));
     let count = module.params.len().saturating_sub(1);
     let per_page = (((content.height() - ROW * u) / (SLIDER * u)).floor() as usize).max(1);
-    let pages = count.div_ceil(per_page).max(1);
-    card.page = card.page.min(pages - 1);
+    let pages = obct_ranges
+        .as_ref()
+        .map_or_else(|| count.div_ceil(per_page).max(1), Vec::len);
+    card.page = card.page.min(pages.saturating_sub(1));
     if pages > 1 {
         for (k, (label, step)) in [("<", -1isize), (">", 1)].into_iter().enumerate() {
             let left = right - (2 - k) as f32 * PAGE_W * u;
@@ -82,7 +94,6 @@ pub(super) fn show(
         }
         right -= 2.0 * PAGE_W * u;
     }
-    let plugin = module.file.plugin.as_deref();
     let status = match (&state, plugin) {
         (_, None) => "No plugin".to_owned(),
         (Some(State::Missing(why)), _) => why.clone(),
@@ -100,7 +111,18 @@ pub(super) fn show(
                     s = format!("{s} · latency {} samples", info.latency);
                 }
                 if pages > 1 {
-                    s = format!("{s} · {}/{pages}", card.page + 1);
+                    if let Some(ranges) = &obct_ranges {
+                        if let Some((section, _, _)) = ranges.get(card.page) {
+                            s = format!(
+                                "{s} · {} · {}/{}",
+                                OBCT_SECTIONS[*section],
+                                card.page + 1,
+                                pages
+                            );
+                        }
+                    } else {
+                        s = format!("{s} · {}/{pages}", card.page + 1);
+                    }
                 }
                 s
             }
@@ -119,9 +141,27 @@ pub(super) fn show(
         5,
     );
 
-    // The params of the page.
+    // OBCT CLAP and VST3 share the same sectioned ring-knob panel. Other plugins retain
+    // the generic slider editor.
+    if let (Some(p), Some(ranges)) = (plugin, obct_ranges.as_deref()) {
+        return show_obct_panel(
+            ui,
+            cx,
+            content,
+            row,
+            channel_id,
+            module,
+            card,
+            ink,
+            p,
+            ranges,
+        );
+    }
+
+    // The params of the generic plugin page.
     let (mut changed, mut pressed) = (Vec::new(), None);
-    let names: Vec<(String, f32)> = (plugin.iter())
+    let names: Vec<(String, f32)> = plugin
+        .into_iter()
         .flat_map(|p| p.params.iter().map(|p| (p.name.clone(), p.default)))
         .collect();
     let first = card.page * per_page;
@@ -209,6 +249,7 @@ fn obct_page_ranges(
 }
 
 /// The OBCT panel uses the same ring knobs and parameter bindings for CLAP and VST3.
+#[allow(clippy::too_many_arguments)]
 fn show_obct_panel(
     ui: &mut Ui,
     cx: &UiCtx,
