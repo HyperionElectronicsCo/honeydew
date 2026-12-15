@@ -144,7 +144,9 @@ pub(super) fn show(
     // OBCT CLAP and VST3 share the same sectioned ring-knob panel. Other plugins retain
     // the generic slider editor.
     if let (Some(p), Some(ranges)) = (plugin, obct_ranges.as_deref()) {
-        return show_obct_panel(ui, cx, content, row, channel_id, module, card, ink, p, ranges);
+        return show_obct_panel(
+            ui, cx, content, row, channel_id, module, card, ink, p, ranges,
+        );
     }
 
     // The params of the generic plugin page.
