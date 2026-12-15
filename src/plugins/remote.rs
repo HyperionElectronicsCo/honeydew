@@ -67,7 +67,6 @@ struct RemotePlugin {
     values: HashMap<u32, f64>,
     input: Vec<f32>,
     output: Vec<f32>,
-    submitted_sequence: u64,
     next_output_sequence: u64,
     sample_rate: u32,
     stopped: bool,
@@ -92,7 +91,6 @@ impl RemotePlugin {
             values,
             input: vec![0.0; MAX_AUDIO_SAMPLES],
             output: vec![0.0; MAX_AUDIO_SAMPLES],
-            submitted_sequence: 0,
             next_output_sequence: 0,
             sample_rate,
             stopped: false,
@@ -160,12 +158,9 @@ impl RemotePlugin {
             }
         }
 
-        if self
+        let _ = self
             .session
-            .submit_audio(frames, &self.input[..frames * AUDIO_CHANNELS])
-        {
-            self.submitted_sequence = self.submitted_sequence.wrapping_add(1);
-        }
+            .submit_audio(frames, &self.input[..frames * AUDIO_CHANNELS]);
 
         if rendered {
             return;
