@@ -18,6 +18,20 @@ const SLIDER: f32 = 1.5;
 /// The page buttons' width, in U.
 const PAGE_W: f32 = 1.5;
 
+/// Display names for the ten OBCT parameter groups, indexed by `obct_section`.
+const OBCT_SECTIONS: [&str; 10] = [
+    "Global",
+    "Oscillator 1",
+    "Oscillator 2",
+    "Oscillator 3",
+    "Mod Osc + Noise",
+    "Filters",
+    "Envelopes",
+    "LFOs",
+    "Modulation",
+    "Effects",
+];
+
 /// A plugin card's own state: its page of params.
 #[derive(Debug, Default)]
 pub(super) struct PluginCard {
