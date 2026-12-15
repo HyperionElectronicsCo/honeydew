@@ -1,5 +1,5 @@
 //! A plugin module's card content (`crate::plugins`): a status line (the format and vendor, the plugin's latency,
-//! or why it is not running) and its params as sliders, a page at a time (the header's pop-out button opens the
+//! or why it is not running) and its params as controls, a page at a time (the header's pop-out button opens the
 //! plugin's own window). The sliders are the generic editor where the plugin has no window of its own (or it failed),
 //! and each is a bound control: the recent control for REC and the CTRL menu, its moves `SetParam`s.
 
@@ -137,6 +137,138 @@ pub(super) fn show(
         }
         if response.is_pointer_button_down_on() || response.changed() {
             pressed = Some(param as i32);
+        }
+    }
+    (changed, pressed)
+}
+
+/// OBCT parameter sections are derived from the stable parameter names exported by both wrappers.
+fn obct_section(name: &str) -> usize {
+    if name.starts_with("Osc 1") {
+        1
+    } else if name.starts_with("Osc 2") {
+        2
+    } else if name.starts_with("Osc 3") {
+        3
+    } else if name.starts_with("ModOsc") || name.starts_with("Noise") {
+        4
+    } else if name.starts_with("Filter") {
+        5
+    } else if name.starts_with("Env") {
+        6
+    } else if name.starts_with("LFO") {
+        7
+    } else if name.starts_with("Mod ") {
+        8
+    } else if name.starts_with("Insert")
+        || name.starts_with("Delay")
+        || name.starts_with("Reverb")
+    {
+        9
+    } else {
+        0
+    }
+}
+
+/// A page is (section, first parameter-list index, exclusive end).
+fn obct_page_ranges(
+    plugin: &crate::song::plugin::PluginRef,
+    content: Rect,
+    u: f32,
+) -> Vec<(usize, usize, usize)> {
+    let columns = ((content.width() / (4.5 * u)).floor() as usize).max(1);
+    let rows = (((content.height() - ROW * u) / (4.5 * u)).floor() as usize).max(1);
+    let capacity = columns.saturating_mul(rows).max(1);
+    let mut pages = Vec::new();
+    for section in 0..OBCT_SECTIONS.len() {
+        let indices: Vec<usize> = plugin
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, param)| {
+                (obct_section(&param.name) == section).then_some(index)
+            })
+            .collect();
+        for chunk in indices.chunks(capacity) {
+            if let (Some(first), Some(last)) = (chunk.first(), chunk.last()) {
+                pages.push((section, *first, *last + 1));
+            }
+        }
+    }
+    pages
+}
+
+/// The OBCT panel uses the same ring knobs and parameter bindings for CLAP and VST3.
+fn show_obct_panel(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    content: Rect,
+    row: Rect,
+    channel_id: i32,
+    module: &mut ModuleInstance,
+    card: &PluginCard,
+    ink: Color32,
+    plugin: &crate::song::plugin::PluginRef,
+    ranges: &[(usize, usize, usize)],
+) -> (Vec<i32>, Option<i32>) {
+    let u = cx.m.u(1.0);
+    let Some((section, _, _)) = ranges.get(card.page).copied() else {
+        return (Vec::new(), None);
+    };
+    let columns = ((content.width() / (4.5 * u)).floor() as usize).max(1);
+    let cell_w = content.width() / columns as f32;
+    let cell_h = 4.5 * u;
+    let disabled = !matches!(
+        plugins::state(channel_id, module.instance_id),
+        Some(State::Live(_))
+    );
+    let (mut changed, mut pressed) = (Vec::new(), None);
+    for (index, param) in plugin.params.iter().enumerate() {
+        if obct_section(&param.name) != section {
+            continue;
+        }
+        let Some(range) = ranges.get(card.page) else {
+            continue;
+        };
+        if index < range.1 || index >= range.2 {
+            continue;
+        }
+        let local = index - range.1;
+        let col = local % columns;
+        let line = local / columns;
+        let rect = Rect::from_min_size(
+            pos2(
+                content.left() + col as f32 * cell_w,
+                row.bottom() + line as f32 * cell_h,
+            ),
+            vec2(cell_w, cell_h),
+        )
+        .shrink2(vec2(0.15 * u, 0.05 * u));
+        let param_index = index + 1;
+        let control = Control {
+            label_font: FontSize::Pt10,
+            disabled,
+            ..Control::new(
+                ui.id().with(("obct", channel_id, module.instance_id, param.id)),
+                rect,
+                &param.name,
+                ink,
+                param.default,
+            )
+        };
+        let Some(value) = module.params.get_mut(param_index) else {
+            continue;
+        };
+        let display = |v: f32| {
+            plugins::param_text(channel_id, module.instance_id, param_index, v)
+                .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
+        };
+        let response = widgets::knob(ui, cx, &control, value, display);
+        if response.changed() {
+            changed.push(param_index as i32);
+        }
+        if response.is_pointer_button_down_on() || response.changed() {
+            pressed = Some(param_index as i32);
         }
     }
     (changed, pressed)

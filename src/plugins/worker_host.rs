@@ -21,6 +21,7 @@ pub struct WorkerSession {
     input: SharedRingMapping,
     output: SharedRingMapping,
     next_sequence: u64,
+    pending_process_notifications: usize,
     request_id: AtomicU64,
     metadata: Option<WorkerPluginInfo>,
 }
@@ -92,6 +93,7 @@ impl WorkerSession {
             input,
             output,
             next_sequence: 0,
+            pending_process_notifications: 0,
             request_id: AtomicU64::new(1),
             metadata: None,
         };
@@ -287,7 +289,8 @@ impl WorkerSession {
     }
 
     /// Sends a fixed-width parameter update without allocating or waiting for a reply.
-    pub fn set_parameter(&self, id: u32, value: f64) -> bool {
+    pub fn set_parameter(&mut self, id: u32, value: f64) -> bool {
+        self.flush_process_notifications();
         let Ok(payload) = (ParameterCommand { id, value }).encode() else {
             return false;
         };
@@ -295,7 +298,8 @@ impl WorkerSession {
     }
 
     /// Queues a note-on event without allocating or waiting for a reply.
-    pub fn note_on(&self, offset: u32, key: u8, velocity: f32) -> bool {
+    pub fn note_on(&mut self, offset: u32, key: u8, velocity: f32) -> bool {
+        self.flush_process_notifications();
         let Ok(payload) = (NoteCommand {
             offset,
             key,
@@ -308,7 +312,8 @@ impl WorkerSession {
     }
 
     /// Queues a note-off event without allocating or waiting for a reply.
-    pub fn note_off(&self, offset: u32, key: u8) -> bool {
+    pub fn note_off(&mut self, offset: u32, key: u8) -> bool {
+        self.flush_process_notifications();
         let Ok(payload) = (NoteCommand {
             offset,
             key,
@@ -343,11 +348,24 @@ impl WorkerSession {
         sent == packet_len as isize
     }
 
+    /// Retries wake-ups for audio blocks already published to the input ring. The socket is
+    /// nonblocking because this runs on the audio callback; retain the count on EAGAIN so a
+    /// later callback can deliver every outstanding notification.
+    fn flush_process_notifications(&mut self) {
+        while self.pending_process_notifications > 0 {
+            if !self.send_fixed(Opcode::Process, &[]) {
+                break;
+            }
+            self.pending_process_notifications -= 1;
+        }
+    }
+
     /// Queues one stereo block without blocking or allocating. False means the ring was full.
     pub fn submit_audio(&mut self, frames: usize, samples: &[f32]) -> bool {
         if frames == 0 || frames > MAX_AUDIO_FRAMES || samples.len() != frames * AUDIO_CHANNELS {
             return false;
         }
+        self.flush_process_notifications();
         let header = AudioHeader {
             sequence: self.next_sequence,
             frames: frames as u16,
@@ -355,10 +373,10 @@ impl WorkerSession {
         };
         if self.input.ring().push(header, samples).is_ok() {
             self.next_sequence = self.next_sequence.wrapping_add(1);
-            // Wake the worker immediately after publishing the shared-memory block. The
-            // notification is a fixed-size, nonblocking control packet: no allocation or
-            // waiting is introduced on the audio callback.
-            let _ = self.send_fixed(Opcode::Process, &[]);
+            self.pending_process_notifications = self
+                .pending_process_notifications
+                .saturating_add(1);
+            self.flush_process_notifications();
             true
         } else {
             false

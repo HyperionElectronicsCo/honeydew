@@ -82,55 +82,65 @@ jobs:
             -storepass ci-temporary -keypass ci-temporary -alias honeydew-ci \
             -keyalg RSA -keysize 2048 -validity 2 \
             -dname 'CN=Honeydew CI,O=Hyperion Electronics,C=GB'
-      - name: Fetch and validate Indigenous Orchestra Android VST3 test plugin
-        id: obct-vst3
-        env:
-          OBCT_ARTIFACT_TOKEN: ${{ secrets.OBCT_ARTIFACT_TOKEN }}
+      - name: Build Indigenous Orchestra OBCT CLAP and VST3 Android plugins
         run: |
-          if [ -z "$OBCT_ARTIFACT_TOKEN" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Set the OBCT_ARTIFACT_TOKEN Actions secret (Actions: read on IndigenousOrchestra_OBCT) to include the real VST3 test bundle."
-            exit 0
-          fi
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/obct/outer" "$RUNNER_TEMP/obct/bundle"
-          curl --retry 3 --fail --silent --show-error --location \
-            -H "Authorization: Bearer $OBCT_ARTIFACT_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/HyperionElectronicsCo/IndigenousOrchestra_OBCT/actions/artifacts/16685787781/zip" \
-            -o "$RUNNER_TEMP/obct-artifact.zip"
-          unzip -q "$RUNNER_TEMP/obct-artifact.zip" -d "$RUNNER_TEMP/obct/outer"
-          inner=$(find "$RUNNER_TEMP/obct/outer" -type f -name 'IndigenousOrchestra_OBCT-Android-ARM64.zip' -print -quit)
-          test -n "$inner"
-          unzip -q "$inner" -d "$RUNNER_TEMP/obct/bundle"
-          bundle=$(find "$RUNNER_TEMP/obct/bundle" -type d -name 'IndigenousOrchestra_OBCT.vst3' -print -quit)
-          test -n "$bundle"
-          module="$bundle/Contents/aarch64-android/IndigenousOrchestra_OBCT.so"
-          test -s "$module"
+          git clone --depth 1 --branch feature/clap-plugin \
+            https://github.com/HyperionElectronicsCo/IndigenousOrchestra_OBCT.git \
+            "$RUNNER_TEMP/obct"
+          git clone --depth 1 --recursive --shallow-submodules \
+            https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          llvm_readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          header=$("$llvm_readelf" -h "$module")
-          printf '%s\n' "$header" | grep -q 'Class:.*ELF64'
-          printf '%s\n' "$header" | grep -q 'Machine:.*AArch64'
-          symbols=$("$llvm_readelf" --dyn-syms --wide "$module")
-          printf '%s\n' "$symbols" | grep -q 'GetPluginFactory'
-          printf '%s\n' "$symbols" | grep -q 'ModuleEntry'
-          needed=$("$llvm_readelf" -d "$module" | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')
-          test -n "$needed"
-          if printf '%s\n' "$needed" | grep -Ev '^(libc|libm|libdl)\.so$'; then
-            echo "::error::The test VST3 has a dependency outside Android's supported system libraries."
-            exit 1
-          fi
-          mkdir -p target/obct-test
-          cp -R "$bundle" target/obct-test/
-          (cd target/obct-test && zip -qr ../IndigenousOrchestra_OBCT-test-vst3.zip IndigenousOrchestra_OBCT.vst3)
-          echo "available=true" >> "$GITHUB_OUTPUT"
-      - name: Upload Indigenous Orchestra VST3 test fixture
-        if: steps.obct-vst3.outputs.available == 'true'
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          cmake -S "$RUNNER_TEMP/obct" -B "$RUNNER_TEMP/obct-vst3" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 \
+            -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
+            -DVST3_SDK_ROOT="$RUNNER_TEMP/vst3sdk" \
+            -DOBCT_BUILD_PLUGIN=ON -DOBCT_BUILD_CLAP=OFF -DOBCT_BUILD_TOOLS=OFF
+          cmake --build "$RUNNER_TEMP/obct-vst3" --config Release --parallel 2
+          cmake -S "$RUNNER_TEMP/obct" -B "$RUNNER_TEMP/obct-clap" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 \
+            -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
+            -DOBCT_BUILD_PLUGIN=OFF -DOBCT_BUILD_CLAP=ON -DOBCT_BUILD_TOOLS=OFF
+          cmake --build "$RUNNER_TEMP/obct-clap" --config Release --parallel 2
+          VST3="$RUNNER_TEMP/obct-vst3/IndigenousOrchestra_OBCT.vst3/Contents/aarch64-android/IndigenousOrchestra_OBCT.so"
+          CLAP="$RUNNER_TEMP/obct-clap/IndigenousOrchestra_OBCT.clap"
+          test -s "$VST3"
+          test -s "$CLAP"
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for module in "$VST3" "$CLAP"; do
+            "$BIN/llvm-readelf" -h "$module" | grep -q 'Class:.*ELF64'
+            "$BIN/llvm-readelf" -h "$module" | grep -q 'Machine:.*AArch64'
+            needed=$("$BIN/llvm-readelf" -d "$module" | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')
+            test -n "$needed"
+            if printf '%s\n' "$needed" | grep -Ev '^(libc|libm|libdl)\.so$'; then
+              echo "::error::OBCT plugin depends on a library unavailable on Android"
+              exit 1
+            fi
+            python3 - "$BIN/llvm-readelf" "$module" <<'PY'
+          import re, subprocess, sys
+          output = subprocess.check_output([sys.argv[1], "-lW", sys.argv[2]], text=True)
+          loads = [int(m.group(1), 16) for line in output.splitlines()
+                   if line.split() and line.split()[0] == "LOAD"
+                   for m in [re.search(r"0x([0-9a-fA-F]+)$", line)] if m]
+          if not loads or any(value < 0x4000 for value in loads):
+              raise SystemExit("OBCT plugin LOAD segment alignment is below 16 KB")
+          PY
+          done
+          "$BIN/llvm-nm" -D --defined-only "$VST3" | grep -q 'GetPluginFactory'
+          "$BIN/llvm-nm" -D --defined-only "$VST3" | grep -q 'ModuleEntry'
+          "$BIN/llvm-nm" -D --defined-only "$CLAP" | grep -q 'clap_entry'
+          mkdir -p target/obct-android/IndigenousOrchestra_OBCT.vst3/Contents/aarch64-android
+          cp "$VST3" target/obct-android/IndigenousOrchestra_OBCT.vst3/Contents/aarch64-android/
+          cp "$CLAP" target/obct-android/
+          (cd target/obct-android && zip -qr ../IndigenousOrchestra_OBCT-Android-ARM64-plugins.zip .)
+      - name: Upload Indigenous Orchestra Android plugin builds
         uses: actions/upload-artifact@v6
         with:
-          name: indigenous-orchestra-android-vst3-test
-          path: target/IndigenousOrchestra_OBCT-test-vst3.zip
+          name: indigenous-orchestra-android-clap-vst3
+          path: target/IndigenousOrchestra_OBCT-Android-ARM64-plugins.zip
           if-no-files-found: error
           retention-days: 14
       - name: Build Android ARM64 release APKs

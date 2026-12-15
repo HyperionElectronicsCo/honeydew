@@ -230,7 +230,8 @@ pub fn run(
     let mut right = [0.0_f32; MAX_AUDIO_FRAMES];
     let mut interleaved = [0.0_f32; MAX_AUDIO_SAMPLES];
     let mut packet = [0_u8; MAX_PACKET_BYTES];
-    let mut sequence = 0_u64;
+    let mut input_sequence = 0_u64;
+    let mut output_sequence = 0_u64;
 
     'worker: loop {
         let mut poll_fd = libc::pollfd {
@@ -287,11 +288,12 @@ pub fn run(
 
         let Some(header) = input
             .ring()
-            .pop(sequence, &mut interleaved)
+            .pop(input_sequence, &mut interleaved)
             .map_err(|e| format!("input audio ring: {e:?}"))?
         else {
             continue;
         };
+        input_sequence = input_sequence.wrapping_add(1);
         let frames = usize::from(header.frames);
         for frame in 0..frames {
             left[frame] = interleaved[frame * AUDIO_CHANNELS];
@@ -313,17 +315,22 @@ pub fn run(
             interleaved[frame * AUDIO_CHANNELS] = finite(left[frame]);
             interleaved[frame * AUDIO_CHANNELS + 1] = finite(right[frame]);
         }
-        // A full output ring drops this block rather than blocking the worker. The host detects the
-        // missing sequence and applies its instrument-silence/effect-bypass fallback.
-        let _ = output.ring().push(
-            AudioHeader {
-                sequence,
-                frames: header.frames,
-                channels: header.channels,
-            },
-            &interleaved[..frames * AUDIO_CHANNELS],
-        );
-        sequence = sequence.wrapping_add(1);
+        // A full output ring drops this block without advancing the output sequence. The next
+        // successful block therefore remains consumable by the host.
+        if output
+            .ring()
+            .push(
+                AudioHeader {
+                    sequence: output_sequence,
+                    frames: header.frames,
+                    channels: header.channels,
+                },
+                &interleaved[..frames * AUDIO_CHANNELS],
+            )
+            .is_ok()
+        {
+            output_sequence = output_sequence.wrapping_add(1);
+        }
     }
 
     if let Ok(mut plugin) = shared.lock() {
