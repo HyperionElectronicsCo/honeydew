@@ -160,7 +160,8 @@ fn obct_section(name: &str) -> usize {
         7
     } else if name.starts_with("Mod ") {
         8
-    } else if name.starts_with("Insert") || name.starts_with("Delay") || name.starts_with("Reverb") {
+    } else if name.starts_with("Insert") || name.starts_with("Delay") || name.starts_with("Reverb")
+    {
         9
     } else {
         0
