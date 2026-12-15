@@ -160,10 +160,7 @@ fn obct_section(name: &str) -> usize {
         7
     } else if name.starts_with("Mod ") {
         8
-    } else if name.starts_with("Insert")
-        || name.starts_with("Delay")
-        || name.starts_with("Reverb")
-    {
+    } else if name.starts_with("Insert") || name.starts_with("Delay") || name.starts_with("Reverb") {
         9
     } else {
         0
@@ -185,9 +182,7 @@ fn obct_page_ranges(
             .params
             .iter()
             .enumerate()
-            .filter_map(|(index, param)| {
-                (obct_section(&param.name) == section).then_some(index)
-            })
+            .filter_map(|(index, param)| (obct_section(&param.name) == section).then_some(index))
             .collect();
         for chunk in indices.chunks(capacity) {
             if let (Some(first), Some(last)) = (chunk.first(), chunk.last()) {
@@ -249,7 +244,8 @@ fn show_obct_panel(
             label_font: FontSize::Pt10,
             disabled,
             ..Control::new(
-                ui.id().with(("obct", channel_id, module.instance_id, param.id)),
+                ui.id()
+                    .with(("obct", channel_id, module.instance_id, param.id)),
                 rect,
                 &param.name,
                 ink,

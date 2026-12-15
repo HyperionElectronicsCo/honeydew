@@ -373,9 +373,8 @@ impl WorkerSession {
         };
         if self.input.ring().push(header, samples).is_ok() {
             self.next_sequence = self.next_sequence.wrapping_add(1);
-            self.pending_process_notifications = self
-                .pending_process_notifications
-                .saturating_add(1);
+            self.pending_process_notifications =
+                self.pending_process_notifications.saturating_add(1);
             self.flush_process_notifications();
             true
         } else {
