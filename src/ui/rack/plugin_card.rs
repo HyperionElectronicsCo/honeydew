@@ -131,6 +131,9 @@ pub(super) fn show(
             None => format!("{} · not running", p.format_label()),
         },
     };
+    if let Some(ranges) = obct_ranges.as_deref() {
+        paint_obct_rack_surface(ui, content, row, cx, card.page, ranges);
+    }
     let status_rect = row.with_max_x(right).shrink2(vec2(0.2 * u, 0.0));
     let font = m.font_id(FontSize::Pt10);
     widgets::truncated(
@@ -146,7 +149,6 @@ pub(super) fn show(
     // OBCT CLAP and VST3 share a dedicated branded rack surface. Keep other plugins
     // on Honeydew's generic parameter editor.
     if let (Some(p), Some(ranges)) = (plugin_ref, obct_ranges.as_deref()) {
-        paint_obct_rack_surface(ui, content, row, cx, card.page, ranges);
         return show_obct_panel(
             ui, cx, content, row, channel_id, module, card, ink, p, ranges,
         );
@@ -209,9 +211,6 @@ fn paint_obct_rack_surface(
     let header = Color32::from_rgb(24, 27, 34);
     let accent = Color32::from_rgb(232, 163, 61);
     let border = Color32::from_rgb(48, 53, 64);
-    let text = Color32::from_rgb(226, 229, 236);
-    let dim = Color32::from_rgb(128, 135, 150);
-
     painter.rect_filled(content, 8.0 * scale, background);
     painter.rect_filled(row, 8.0 * scale, header);
     painter.rect_filled(
@@ -222,29 +221,6 @@ fn paint_obct_rack_surface(
         0.0,
         accent,
     );
-    painter.text(
-        eframe::egui::pos2(content.left() + 0.8 * scale, row.center().y),
-        Align2::LEFT_CENTER,
-        "INDIGENOUS ORCHESTRA'S",
-        cx.m.font_id(FontSize::Pt10),
-        dim,
-    );
-    painter.text(
-        eframe::egui::pos2(content.center().x, row.center().y),
-        Align2::CENTER_CENTER,
-        "OBCT",
-        cx.m.font_id(FontSize::Pt14),
-        accent,
-    );
-    if let Some((section, _, _)) = ranges.get(page) {
-        painter.text(
-            eframe::egui::pos2(content.right() - 0.8 * scale, row.center().y),
-            Align2::RIGHT_CENTER,
-            OBCT_SECTIONS[*section].to_uppercase(),
-            cx.m.font_id(FontSize::Pt10),
-            text,
-        );
-    }
     painter.rect_stroke(
         content,
         8.0 * scale,
