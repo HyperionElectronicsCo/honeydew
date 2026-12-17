@@ -287,7 +287,9 @@ fn obct_page_ranges(
     pages
 }
 
-/// The OBCT panel uses the same ring knobs and parameter bindings for CLAP and VST3.
+/// The full OBCT front panel, laid out to match the plugin's 1200x620 framebuffer design.
+/// Honeydew renders this natively so it works for both CLAP and VST3 and controls the
+/// normal hosted parameter state (rather than depending on a format-specific GUI extension).
 #[allow(clippy::too_many_arguments)]
 fn show_obct_panel(
     ui: &mut Ui,
@@ -296,71 +298,111 @@ fn show_obct_panel(
     row: Rect,
     channel_id: i32,
     module: &mut ModuleInstance,
-    card: &PluginCard,
+    _card: &PluginCard,
     ink: Color32,
     plugin: &crate::song::plugin::PluginRef,
-    ranges: &[(usize, usize, usize)],
+    _ranges: &[(usize, usize, usize)],
 ) -> (Vec<i32>, Option<i32>) {
-    let u = cx.m.u(1.0);
-    let Some((section, _, _)) = ranges.get(card.page).copied() else {
-        return (Vec::new(), None);
+    let panel = Rect::from_min_max(pos2(content.left(), row.bottom()), content.max);
+    let sx = panel.width() / 1200.0;
+    let sy = panel.height() / 562.0;
+    let scale = sx.min(sy).max(0.05);
+    let ox = panel.left() + (panel.width() - 1200.0 * scale) * 0.5;
+    let oy = panel.top() + (panel.height() - 562.0 * scale) * 0.5;
+    let map = |x: f32, y: f32, w: f32, h: f32| {
+        Rect::from_min_size(pos2(ox + x * scale, oy + (y - 58.0) * scale), vec2(w * scale, h * scale))
     };
-    let columns = ((content.width() / (4.5 * u)).floor() as usize).max(1);
-    let cell_w = content.width() / columns as f32;
-    let cell_h = 4.5 * u;
-    let disabled = !matches!(
-        plugins::state(channel_id, module.instance_id),
-        Some(State::Live(_))
-    );
-    let (mut changed, mut pressed) = (Vec::new(), None);
-    for (index, param) in plugin.params.iter().enumerate() {
-        if obct_section(&param.name) != section {
-            continue;
-        }
-        let Some(range) = ranges.get(card.page) else {
-            continue;
-        };
-        if index < range.1 || index >= range.2 {
-            continue;
-        }
-        let local = index - range.1;
-        let col = local % columns;
-        let line = local / columns;
-        let rect = Rect::from_min_size(
-            pos2(
-                content.left() + col as f32 * cell_w,
-                row.bottom() + line as f32 * cell_h,
-            ),
-            vec2(cell_w, cell_h),
-        )
-        .shrink2(vec2(0.15 * u, 0.05 * u));
+    let painter = ui.painter();
+    let bg = Color32::from_rgb(16, 18, 23);
+    let card_bg = Color32::from_rgb(28, 31, 39);
+    let header = Color32::from_rgb(24, 27, 34);
+    let border = Color32::from_rgb(48, 53, 64);
+    let accent = Color32::from_rgb(232, 163, 61);
+    let text = Color32::from_rgb(226, 229, 236);
+    let dim = Color32::from_rgb(128, 135, 150);
+    painter.rect_filled(panel, 7.0 * scale, bg);
+    painter.rect_filled(map(0.0, 58.0, 1200.0, 2.0), 0.0, accent);
+    painter.text(pos2(ox + 40.0 * scale, oy + 22.0 * scale), Align2::LEFT_TOP, "WAVETABLE SYNTHESIZER", cx.m.font_id(FontSize::Pt10), dim);
+    painter.text(pos2(ox + 1174.0 * scale, oy + 14.0 * scale), Align2::RIGHT_TOP, "INDIGENOUS ORCHESTRA'S - OBCT", cx.m.font_id(FontSize::Pt10), accent);
+    let draw_card = |x: f32, y: f32, w: f32, h: f32, title: &str| {
+        let r = map(x, y, w, h);
+        painter.rect_filled(r, 6.0 * scale, border);
+        painter.rect_filled(r.shrink(1.0 * scale), 5.0 * scale, card_bg);
+        painter.text(pos2(r.left() + 14.0 * scale, r.top() + 10.0 * scale), Align2::LEFT_TOP, title, cx.m.font_id(FontSize::Pt10), accent);
+        painter.line_segment([pos2(r.left()+14.0*scale,r.top()+28.0*scale),pos2(r.right()-14.0*scale,r.top()+28.0*scale)], eframe::egui::Stroke::new(scale,border));
+    };
+    let osc_w = (1200.0 - 36.0 - 28.0) / 3.0;
+    for n in 1..=3 {
+        draw_card(18.0 + (n as f32-1.0)*(osc_w+14.0), 74.0, osc_w, 232.0, &format!("OSCILLATOR {n}"));
+    }
+    draw_card(18.0, 320.0, 392.0, 130.0, "FILTER 1");
+    draw_card(424.0, 320.0, 392.0, 130.0, "FILTER 2");
+    draw_card(830.0, 320.0, 352.0, 130.0, "ENVELOPE 1 - AMP");
+    draw_card(18.0, 464.0, 352.0, 130.0, "ENVELOPE 2");
+    draw_card(384.0, 464.0, 440.0, 130.0, "MODULATION MATRIX");
+    draw_card(838.0, 464.0, 344.0, 130.0, "DELAY + REVERB");
+
+    let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
+    let mut changed = Vec::new();
+    let mut pressed = None;
+    let mut add_control = |name: &str, label: &str, rect: Rect| {
+        let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else { return; };
         let param_index = index + 1;
         let control = Control {
             label_font: FontSize::Pt10,
             disabled,
-            ..Control::new(
-                ui.id()
-                    .with(("obct", channel_id, module.instance_id, param.id)),
-                rect,
-                &param.name,
-                ink,
-                param.default,
-            )
+            ..Control::new(ui.id().with(("obct-full", channel_id, module.instance_id, param.id)), rect, label, ink, param.default)
         };
-        let Some(value) = module.params.get_mut(param_index) else {
-            continue;
-        };
-        let display = |v: f32| {
-            plugins::param_text(channel_id, module.instance_id, param_index, v)
-                .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
-        };
+        let Some(value) = module.params.get_mut(param_index) else { return; };
+        let display = |v: f32| plugins::param_text(channel_id, module.instance_id, param_index, v)
+            .unwrap_or_else(|| format!("{:.0}%", v * 100.0));
         let response = widgets::knob(ui, cx, &control, value, display);
-        if response.changed() {
-            changed.push(param_index as i32);
+        if response.changed() { changed.push(param_index as i32); }
+        if response.is_pointer_button_down_on() || response.changed() { pressed = Some(param_index as i32); }
+    };
+    // Oscillator banks: six primary controls each, with per-oscillator values/labels.
+    for n in 1..=3 {
+        let x = 18.0 + (n as f32-1.0)*(osc_w+14.0);
+        let col_w = (osc_w-24.0)/3.0;
+        let controls = [("Level","LEVEL"),("Position","POS"),("Coarse","COARSE"),("Fine","FINE"),("Warp","WARP"),("Detune","DETUNE")];
+        for (k,(suffix,label)) in controls.iter().enumerate() {
+            let cxp=x+12.0+col_w/2.0+(k%3) as f32*col_w;
+            let yp=74.0+66.0+(k/3) as f32*80.0;
+            let name=format!("Osc {n} {suffix}");
+            add_control(&name,label,map(cxp-48.0,yp,96.0,78.0));
         }
-        if response.is_pointer_button_down_on() || response.changed() {
-            pressed = Some(param_index as i32);
+        let table=format!("Osc {n} Table");
+        let _=table;
+    }
+    // Filter banks and ADSR envelopes.
+    for n in 1..=2 {
+        let x=18.0+(n as f32-1.0)*406.0;
+        let col_w=(392.0-24.0)/4.0;
+        for (k,(suffix,label)) in [("Cutoff","CUTOFF"),("Resonance","RES"),("Drive","DRIVE"),("Keytrack","KEY")].iter().enumerate() {
+            add_control(&format!("Filter {n} {suffix}"),label,map(x+12.0+k as f32*col_w,354.0,col_w,82.0));
         }
     }
+    for n in 1..=2 {
+        let x=if n==1 {830.0} else {18.0};
+        let w=if n==1 {352.0} else {352.0};
+        let col_w=(w-24.0)/4.0;
+        for (k,(suffix,label)) in [("Attack","A"),("Decay","D"),("Sustain","S"),("Release","R")].iter().enumerate() {
+            add_control(&format!("Env {n} {suffix}"),label,map(x+12.0+k as f32*col_w,388.0+(n as f32-1.0)*144.0,col_w,82.0));
+        }
+    }
+    // Show the first active modulation slots as real controls, plus all delay/reverb controls.
+    for n in 1..=3 {
+        let x=398.0;
+        let y=496.0+(n as f32-1.0)*28.0;
+        add_control(&format!("Mod {n} Source"),"SOURCE",map(x,y,112.0,28.0));
+        add_control(&format!("Mod {n} Dest"),"DEST",map(x+112.0,y,112.0,28.0));
+        add_control(&format!("Mod {n} Amount"),"AMOUNT",map(x+224.0,y,112.0,28.0));
+    }
+    for (k,(name,label)) in [("Delay Time","TIME"),("Delay Feedback","FDBK"),("Delay Mix","DLY MIX"),("Reverb Size","SIZE"),("Reverb Mix","REV MIX")].iter().enumerate() {
+        let cw=(344.0-24.0)/5.0;
+        add_control(name,label,map(850.0+k as f32*cw,498.0,cw,82.0));
+    }
+    // The native panel renderer's inactive/secondary controls remain accessible in Honeydew's
+    // standard plugin parameter pages, while this front page mirrors its designed main panel.
     (changed, pressed)
 }
