@@ -143,9 +143,10 @@ pub(super) fn show(
         5,
     );
 
-    // OBCT CLAP and VST3 share the same sectioned ring-knob panel. Other plugins retain
-    // the generic slider editor.
+    // OBCT CLAP and VST3 share a dedicated branded rack surface. Keep other plugins
+    // on Honeydew's generic parameter editor.
     if let (Some(p), Some(ranges)) = (plugin_ref, obct_ranges.as_deref()) {
+        paint_obct_rack_surface(ui, content, row, cx, card.page, ranges);
         return show_obct_panel(
             ui, cx, content, row, channel_id, module, card, ink, p, ranges,
         );
@@ -189,6 +190,75 @@ pub(super) fn show(
     (changed, pressed)
 }
 
+/// Draw the OBCT-specific rack skin behind its interactive parameter controls.
+///
+/// This is Honeydew's in-process editor surface (not a native plugin window): it
+/// keeps the synth's charcoal/amber identity visible on Android and desktop while
+/// the existing widgets continue to write normal hosted-plugin parameter changes.
+fn paint_obct_rack_surface(
+    ui: &Ui,
+    content: Rect,
+    row: Rect,
+    cx: &UiCtx,
+    page: usize,
+    ranges: &[(usize, usize, usize)],
+) {
+    let painter = ui.painter();
+    let scale = cx.m.u(1.0);
+    let background = Color32::from_rgb(16, 18, 23);
+    let header = Color32::from_rgb(24, 27, 34);
+    let accent = Color32::from_rgb(232, 163, 61);
+    let border = Color32::from_rgb(48, 53, 64);
+    let text = Color32::from_rgb(226, 229, 236);
+    let dim = Color32::from_rgb(128, 135, 150);
+
+    painter.rect_filled(content, 8.0 * scale, background);
+    painter.rect_filled(row, 8.0 * scale, header);
+    painter.rect_filled(
+        Rect::from_min_max(
+            eframe::egui::pos2(content.left(), row.bottom() - 2.0 * scale),
+            eframe::egui::pos2(content.right(), row.bottom()),
+        ),
+        0.0,
+        accent,
+    );
+    painter.text(
+        eframe::egui::pos2(content.left() + 0.8 * scale, row.center().y),
+        Align2::LEFT_CENTER,
+        "INDIGENOUS ORCHESTRA'S",
+        cx.m.font_id(FontSize::Pt10),
+        dim,
+    );
+    painter.text(
+        eframe::egui::pos2(content.center().x, row.center().y),
+        Align2::CENTER_CENTER,
+        "OBCT",
+        cx.m.font_id(FontSize::Pt14),
+        accent,
+    );
+    if let Some((section, _, _)) = ranges.get(page) {
+        painter.text(
+            eframe::egui::pos2(content.right() - 0.8 * scale, row.center().y),
+            Align2::RIGHT_CENTER,
+            OBCT_SECTIONS[*section].to_uppercase(),
+            cx.m.font_id(FontSize::Pt10),
+            text,
+        );
+    }
+    painter.rect_stroke(
+        content,
+        8.0 * scale,
+        eframe::egui::Stroke::new(1.0 * scale, border),
+        eframe::egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            eframe::egui::pos2(content.left() + 0.5 * scale, row.bottom()),
+            eframe::egui::pos2(content.right() - 0.5 * scale, row.bottom()),
+        ],
+        eframe::egui::Stroke::new(1.0 * scale, border),
+    );
+}
 /// OBCT parameter sections are derived from the stable parameter names exported by both wrappers.
 fn obct_section(name: &str) -> usize {
     if name.starts_with("Osc 1") {
