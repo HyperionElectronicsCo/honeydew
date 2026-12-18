@@ -515,53 +515,9 @@ fn show_obct_panel(
     let mut changed = Vec::new();
     let mut pressed = None;
 
-    // A parameter name is the stable contract shared by the CLAP and VST3 adapters.
-    // Stepped controls snap to the plugin's enumerated choices while remaining normalized
-    // in the song, exactly like Honeydew's other hosted plugin parameters.
-    let mut add_knob = |name: &str, label: &str, x: f32, y: f32, w: f32, h: f32| {
-        let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else {
-            return;
-        };
-        let module_index = index + 1;
-        let steps = match name {
-            "Voice Mode" => Some(2),
-            "Filter Routing" => Some(1),
-            "Osc 1 Table" | "Osc 2 Table" | "Osc 3 Table" => Some(9),
-            "Osc 1 Warp Mode" | "Osc 2 Warp Mode" | "Osc 3 Warp Mode" => Some(6),
-            "Osc 1 Unison" | "Osc 2 Unison" | "Osc 3 Unison" => Some(4),
-            "Osc 1 Route" | "Osc 2 Route" | "Osc 3 Route" => Some(2),
-            "Filter 1 Type" | "Filter 2 Type" => Some(6),
-            _ if name.starts_with("Mod ") && name.ends_with(" Source") => Some(21),
-            _ if name.starts_with("Mod ") && name.ends_with(" Dest") => Some(25),
-            _ => None,
-        };
-        let control = Control {
-            label_font: FontSize::Pt10,
-            disabled,
-            steps,
-            ..Control::new(
-                ui.id().with(("obct-front", channel_id, module.instance_id, param.id)),
-                rect(x, y, w, h),
-                label,
-                ink,
-                param.default,
-            )
-        };
-        let Some(value) = module.params.get_mut(module_index) else {
-            return;
-        };
-        let display = |v: f32| {
-            plugins::param_text(channel_id, module.instance_id, module_index, v)
-                .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
-        };
-        let response = widgets::knob(ui, cx, &control, value, display);
-        if response.changed() {
-            changed.push(module_index as i32);
-        }
-        if response.is_pointer_button_down_on() || response.changed() {
-            pressed = Some(module_index as i32);
-        }
-    };
+    let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
+    let mut changed = Vec::new();
+    let mut pressed = None;
 
     // Three oscillator banks. The first row carries table/unison selectors, with
     // the six principal controls below in the same order as OBCT's native panel.
@@ -589,7 +545,11 @@ fn show_obct_panel(
         {
             let cxp = x + 12.0 + col_w * (k % 3) as f32 + col_w * 0.5;
             let yp = 74.0 + 66.0 + (k / 3) as f32 * 80.0;
-            add_knob(&format!("Osc {n} {suffix}"), label, cxp - 48.0, yp, 96.0, 78.0);
+            add_obct_knob(
+                ui, cx, plugin, module, channel_id, ink, disabled,
+                rect(cxp - 48.0, yp, 96.0, 78.0),
+                &format!("Osc {n} {suffix}"), label, &mut changed, &mut pressed,
+            );
         }
     }
 
@@ -619,7 +579,11 @@ fn show_obct_panel(
         .iter()
         .enumerate()
         {
-            add_knob(&format!("Filter {n} {suffix}"), label, x + 12.0 + k as f32 * col_w, 354.0, col_w, 82.0);
+            add_obct_knob(
+                ui, cx, plugin, module, channel_id, ink, disabled,
+                rect(x + 12.0 + k as f32 * col_w, 354.0, col_w, 82.0),
+                &format!("Filter {n} {suffix}"), label, &mut changed, &mut pressed,
+            );
         }
     }
 
@@ -636,7 +600,11 @@ fn show_obct_panel(
         .iter()
         .enumerate()
         {
-            add_knob(&format!("Env {n} {suffix}"), label, x + 12.0 + k as f32 * col_w, 388.0 + (n as f32 - 1.0) * 144.0, col_w, 82.0);
+            add_obct_knob(
+                ui, cx, plugin, module, channel_id, ink, disabled,
+                rect(x + 12.0 + k as f32 * col_w, 388.0 + (n as f32 - 1.0) * 144.0, col_w, 82.0),
+                &format!("Env {n} {suffix}"), label, &mut changed, &mut pressed,
+            );
         }
     }
 
@@ -653,7 +621,11 @@ fn show_obct_panel(
     .iter()
     .enumerate()
     {
-        add_knob(name, label, fx_x + 12.0 + k as f32 * fx_w, 498.0, fx_w, 82.0);
+        add_obct_knob(
+            ui, cx, plugin, module, channel_id, ink, disabled,
+            rect(fx_x + 12.0 + k as f32 * fx_w, 498.0, fx_w, 82.0),
+            name, label, &mut changed, &mut pressed,
+        );
     }
 
     // Modulation matrix: display each live route in the same panel region. The complete
