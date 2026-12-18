@@ -78,9 +78,10 @@ pub(super) fn show(
         .map(|p| obct_page_ranges(p, content, u));
     let count = module.params.len().saturating_sub(1);
     let per_page = (((content.height() - ROW * u) / (SLIDER * u)).floor() as usize).max(1);
+    // Page zero is the designed front panel; remaining pages expose every parameter group.
     let pages = obct_ranges
         .as_ref()
-        .map_or_else(|| count.div_ceil(per_page).max(1), Vec::len);
+        .map_or_else(|| count.div_ceil(per_page).max(1), |ranges| ranges.len() + 1);
     card.page = card.page.min(pages.saturating_sub(1));
     if pages > 1 {
         for (k, (label, step)) in [("<", -1isize), (">", 1)].into_iter().enumerate() {
@@ -114,7 +115,9 @@ pub(super) fn show(
                 }
                 if pages > 1 {
                     if let Some(ranges) = &obct_ranges {
-                        if let Some((section, _, _)) = ranges.get(card.page) {
+                        if card.page == 0 {
+                            s = format!("{s} · Front Panel · 1/{pages}");
+                        } else if let Some((section, _, _)) = ranges.get(card.page - 1) {
                             s = format!(
                                 "{s} · {} · {}/{}",
                                 OBCT_SECTIONS[*section],
@@ -298,12 +301,12 @@ fn show_obct_panel(
     row: Rect,
     channel_id: i32,
     module: &mut ModuleInstance,
-    _card: &PluginCard,
+    card: &PluginCard,
     ink: Color32,
     plugin: &crate::song::plugin::PluginRef,
-    _ranges: &[(usize, usize, usize)],
+    ranges: &[(usize, usize, usize)],
 ) -> (Vec<i32>, Option<i32>) {
-    let panel = Rect::from_min_max(content.left_bottom() + vec2(0.0, 0.0), content.right_bottom());
+    let panel = Rect::from_min_max(pos2(content.left(), row.bottom()), content.max);
     let scale = (panel.width() / 1200.0).min(panel.height() / 562.0).max(0.05);
     let ox = panel.left() + (panel.width() - 1200.0 * scale) * 0.5;
     let oy = panel.top() + (panel.height() - 562.0 * scale) * 0.5;
@@ -316,6 +319,76 @@ fn show_obct_panel(
 
     let painter = ui.painter();
     let bg = Color32::from_rgb(16, 18, 23);
+
+    // Secondary pages expose all exported parameters, including those not drawn on the front panel.
+    if card.page > 0 {
+        painter.rect_filled(panel, 7.0 * scale, bg);
+        let Some((section, first, end)) = ranges.get(card.page - 1).copied() else {
+            return (Vec::new(), None);
+        };
+        painter.text(
+            pos2(panel.left() + 18.0 * scale, panel.top() + 14.0 * scale),
+            Align2::LEFT_TOP,
+            OBCT_SECTIONS.get(section).copied().unwrap_or("OBCT PARAMETERS"),
+            cx.m.font_id(FontSize::Pt10),
+            Color32::from_rgb(232, 163, 61),
+        );
+        painter.line_segment(
+            [
+                pos2(panel.left() + 18.0 * scale, panel.top() + 34.0 * scale),
+                pos2(panel.right() - 18.0 * scale, panel.top() + 34.0 * scale),
+            ],
+            eframe::egui::Stroke::new(scale, Color32::from_rgb(48, 53, 64)),
+        );
+        let unit = cx.m.u(4.5);
+        let columns = ((panel.width() / unit).floor() as usize).max(1);
+        let cell_w = panel.width() / columns as f32;
+        let cell_h = cell_w.min((panel.height() - 42.0 * scale).max(unit));
+        let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
+        let mut changed = Vec::new();
+        let mut pressed = None;
+        for (slot, index) in (first..end).enumerate() {
+            let Some(param) = plugin.params.get(index) else { continue; };
+            let module_index = index + 1;
+            let Some(value) = module.params.get_mut(module_index) else { continue; };
+            let x = panel.left() + (slot % columns) as f32 * cell_w;
+            let y = panel.top() + 42.0 * scale + (slot / columns) as f32 * cell_h;
+            let steps = match param.name.as_str() {
+                "Voice Mode" => Some(2),
+                "Filter Routing" => Some(1),
+                name if name.ends_with(" Table") => Some(9),
+                name if name.ends_with(" Warp Mode") => Some(6),
+                name if name.ends_with(" Unison") => Some(4),
+                name if name.ends_with(" Route") => Some(2),
+                name if name.ends_with(" Type") => Some(6),
+                name if name.ends_with(" Source") => Some(21),
+                name if name.ends_with(" Dest") => Some(25),
+                _ => None,
+            };
+            let control = Control {
+                label_font: FontSize::Pt8,
+                disabled,
+                steps,
+                ..Control::new(
+                    ui.id().with(("obct-parameter-page", channel_id, module.instance_id, param.id)),
+                    Rect::from_min_size(pos2(x, y), vec2(cell_w, cell_h)).shrink(2.0 * scale),
+                    &param.name,
+                    ink,
+                    param.default,
+                )
+            };
+            let display = |v: f32| {
+                plugins::param_text(channel_id, module.instance_id, module_index, v)
+                    .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
+            };
+            let response = widgets::knob(ui, cx, &control, value, display);
+            if response.changed() { changed.push(module_index as i32); }
+            if response.is_pointer_button_down_on() || response.changed() {
+                pressed = Some(module_index as i32);
+            }
+        }
+        return (changed, pressed);
+    }
     let card_bg = Color32::from_rgb(28, 31, 39);
     let border = Color32::from_rgb(48, 53, 64);
     let accent = Color32::from_rgb(232, 163, 61);
@@ -392,7 +465,7 @@ fn show_obct_panel(
         let module_index = index + 1;
         let steps = match name {
             "Voice Mode" => Some(2),
-            "Voice Mode" | "Filter Routing" => Some(1),
+            "Filter Routing" => Some(1),
             "Osc 1 Table" | "Osc 2 Table" | "Osc 3 Table" => Some(9),
             "Osc 1 Warp Mode" | "Osc 2 Warp Mode" | "Osc 3 Warp Mode" => Some(6),
             "Osc 1 Unison" | "Osc 2 Unison" | "Osc 3 Unison" => Some(4),
@@ -435,9 +508,14 @@ fn show_obct_panel(
     for n in 1..=3 {
         let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
         let col_w = (osc_w - 24.0) / 3.0;
-        add_knob(&format!("Osc {n} Table"), "TABLE", x + 12.0, 106.0, col_w, 48.0);
-        add_knob(&format!("Osc {n} Unison"), "UNISON", x + 12.0 + col_w, 106.0, col_w, 48.0);
-        add_knob(&format!("Osc {n} Warp Mode"), "WARP MODE", x + 12.0 + 2.0 * col_w, 106.0, col_w, 48.0);
+        // Table, unison and warp mode are editable on the oscillator parameter page.
+        painter.text(
+            pos2(ox + (x + 14.0) * scale, oy + 54.0 * scale),
+            Align2::LEFT_TOP,
+            "TABLE  ·  UNISON  ·  WARP MODE",
+            cx.m.font_id(FontSize::Pt8),
+            muted,
+        );
         for (k, (suffix, label)) in [
             ("Level", "LEVEL"),
             ("Pos", "POS"),
@@ -459,7 +537,19 @@ fn show_obct_panel(
     for n in 1..=2 {
         let x = margin + (n as f32 - 1.0) * (filter_w + gutter);
         let col_w = (filter_w - 24.0) / 4.0;
-        add_knob(&format!("Filter {n} Type"), "TYPE", x + 12.0, 350.0, col_w, 30.0);
+        // Filter type is editable on the Filters parameter page; show its live choice here.
+        if let Some(index) = plugin.params.iter().position(|p| p.name == format!("Filter {n} Type")) {
+            let value = module.params.get(index + 1).copied().unwrap_or(0.0);
+            let shown = plugins::param_text(channel_id, module.instance_id, index + 1, value)
+                .unwrap_or_else(|| "TYPE".to_owned());
+            painter.text(
+                pos2(ox + (x + filter_w - 112.0) * scale, oy + 270.0 * scale),
+                Align2::RIGHT_TOP,
+                shown,
+                cx.m.font_id(FontSize::Pt8),
+                primary,
+            );
+        }
         for (k, (suffix, label)) in [
             ("Cutoff", "CUTOFF"),
             ("Resonance", "RES"),
