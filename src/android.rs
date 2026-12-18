@@ -28,6 +28,121 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
+/// Writes native plugin-worker diagnostics through the Java logger into Downloads.
+#[cfg(target_os = "android")]
+fn log_plugin_worker(env: &mut jni::JNIEnv<'_>, level: &str, message: &str) {
+    if let (Ok(level), Ok(message)) = (env.new_string(level), env.new_string(message)) {
+        let _ = env.call_static_method(
+            "dev/daijro/honeydew/HoneydewDiagnostics",
+            "log",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                jni::objects::JValue::Object(level.as_ref()),
+                jni::objects::JValue::Object(message.as_ref()),
+            ],
+        );
+    }
+}
+
+/// Native entry point used by PluginWorkerService in its dedicated Android process.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_PluginWorkerService_runWorker(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    control_fd: jni::sys::jint,
+    input_fd: jni::sys::jint,
+    output_fd: jni::sys::jint,
+    plugin_path: jni::objects::JString<'_>,
+    plugin_id: jni::objects::JString<'_>,
+    plugin_format: jni::objects::JString<'_>,
+    sample_rate: jni::sys::jint,
+) -> jni::sys::jint {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    if control_fd < 0 || input_fd < 0 || output_fd < 0 || sample_rate <= 0 {
+        log_plugin_worker(
+            &mut env,
+            "ERROR",
+            "Plugin worker received invalid file descriptors or sample rate",
+        );
+        return -1;
+    }
+    // SAFETY: Java detached each descriptor and transferred sole ownership to this native entry point.
+    let control = unsafe { OwnedFd::from_raw_fd(control_fd) };
+    let input = unsafe { OwnedFd::from_raw_fd(input_fd) };
+    let output = unsafe { OwnedFd::from_raw_fd(output_fd) };
+    let path = match env.get_string(&plugin_path) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin path: {error}");
+            log_plugin_worker(
+                &mut env,
+                "ERROR",
+                &format!("Could not read plugin path: {error}"),
+            );
+            return -1;
+        }
+    };
+    let id = match env.get_string(&plugin_id) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin id: {error}");
+            log_plugin_worker(
+                &mut env,
+                "ERROR",
+                &format!("Could not read plugin ID: {error}"),
+            );
+            return -1;
+        }
+    };
+    let format = match env.get_string(&plugin_format) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(error) => {
+            eprintln!("plugin worker: could not read plugin format: {error}");
+            log_plugin_worker(
+                &mut env,
+                "ERROR",
+                &format!("Could not read plugin format: {error}"),
+            );
+            return -1;
+        }
+    };
+    log_plugin_worker(
+        &mut env,
+        "INFO",
+        &format!(
+            "Loading plugin worker: format={format}, id={id}, path={path}, sample_rate={sample_rate}"
+        ),
+    );
+    match crate::plugins::worker::run(
+        control,
+        input,
+        output,
+        &path,
+        &id,
+        &format,
+        sample_rate as u32,
+    ) {
+        Ok(()) => {
+            log_plugin_worker(
+                &mut env,
+                "INFO",
+                &format!("Plugin worker finished cleanly: {id}"),
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("plugin worker: {error}");
+            log_plugin_worker(
+                &mut env,
+                "ERROR",
+                &format!("Plugin worker failed for {id}: {error}"),
+            );
+            -1
+        }
+    }
+}
+
 /// The microphone permission (`RECORD_AUDIO`): not asked (or the last answer was no, already told), asking, allowed,
 /// denied.
 static MIC: AtomicU8 = AtomicU8::new(UNASKED);
@@ -491,6 +606,44 @@ pub fn take_library_folder() -> Option<Result<String, String>> {
     LIBRARY_FOLDER.lock().ok()?.take()
 }
 
+/// Result from the separate Android plugin-folder picker.
+static PLUGIN_FOLDER: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+
+/// Opens Android's system folder picker for an external plugin directory.
+pub fn pick_plugin_folder() {
+    let opened = with_activity(|env, activity| {
+        env.call_method(activity, "openPluginFolder", "()V", &[])
+            .map(drop)
+    });
+    if let Err(error) = opened {
+        if let Ok(mut held) = PLUGIN_FOLDER.lock() {
+            *held = Some(Err(error));
+        }
+    }
+}
+
+/// Takes the result of the most recent external plugin folder pick.
+pub fn take_plugin_folder() -> Option<Result<String, String>> {
+    PLUGIN_FOLDER.lock().ok()?.take()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onPluginFolderPicked(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    path: jni::objects::JString<'_>,
+    error: jni::objects::JString<'_>,
+) {
+    let picked = match (text(&mut env, &path), text(&mut env, &error)) {
+        (Some(path), _) => Ok(path),
+        (None, Some(error)) => Err(error),
+        (None, None) => return,
+    };
+    if let Ok(mut held) = PLUGIN_FOLDER.lock() {
+        *held = Some(picked);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLibraryFolderPicked(
     mut env: jni::JNIEnv<'_>,
@@ -679,6 +832,47 @@ fn with_activity_unlocked(
         let _ = env.exception_clear();
     }
     result
+}
+
+/// Starts the dedicated plugin service and duplicates the supplied descriptors into Android ParcelFileDescriptors.
+#[cfg(target_os = "android")]
+pub(crate) fn start_plugin_worker(
+    control_fd: i32,
+    input_fd: i32,
+    output_fd: i32,
+    plugin_path: &str,
+    plugin_id: &str,
+    plugin_format: &str,
+    sample_rate: u32,
+) -> Result<(), String> {
+    let mut started = false;
+    with_activity_unlocked(|env, activity| {
+        let path = env.auto_local(env.new_string(plugin_path)?);
+        let id = env.auto_local(env.new_string(plugin_id)?);
+        let format = env.auto_local(env.new_string(plugin_format)?);
+        started = env
+            .call_method(
+                activity,
+                "startPluginWorker",
+                "(IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z",
+                &[
+                    jni::objects::JValue::Int(control_fd),
+                    jni::objects::JValue::Int(input_fd),
+                    jni::objects::JValue::Int(output_fd),
+                    jni::objects::JValue::Object(path.as_ref()),
+                    jni::objects::JValue::Object(id.as_ref()),
+                    jni::objects::JValue::Object(format.as_ref()),
+                    jni::objects::JValue::Int(sample_rate as i32),
+                ],
+            )?
+            .z()?;
+        Ok(())
+    })?;
+    if started {
+        Ok(())
+    } else {
+        Err("Android refused to start the plugin worker service".into())
+    }
 }
 
 /// Runs a JNI call while the matching Activity remains alive.

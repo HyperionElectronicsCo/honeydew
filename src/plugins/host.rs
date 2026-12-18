@@ -159,7 +159,7 @@ pub fn start(ctx: &eframe::egui::Context, cache: Option<String>, folders: &[Stri
     rescan_folders(folders, false);
 }
 
-/// The web and Android scan nothing: only the built-in plugins are there.
+/// The web build scans nothing: only the built-in plugins are there.
 #[cfg(not(plugin_host))]
 mod no_scan {
     pub fn rescan_folders(_: &[String], _: bool) {}
@@ -188,6 +188,24 @@ pub use no_scan::*;
 pub fn rescan_folders(folders: &[String], all: bool) {
     let mut all_folders = scan::default_folders();
     all_folders.extend(folders.iter().map(PathBuf::from));
+    #[cfg(target_os = "android")]
+    {
+        // Use the canonical HUPB paths in both app-private and USB-accessible app-specific storage.
+        for data in [crate::android::data_dir(), crate::android::external_dir()]
+            .into_iter()
+            .flatten()
+        {
+            for folder in super::bridge::android_plugin_dirs(&data) {
+                if let Err(error) = std::fs::create_dir_all(&folder) {
+                    eprintln!("plugins: could not prepare {}: {error}", folder.display());
+                }
+                all_folders.push(folder);
+            }
+        }
+        // Android scans in-process; spawning the APK's NativeActivity binary is not supported.
+        rescan(all_folders, all, PathBuf::new());
+    }
+    #[cfg(not(target_os = "android"))]
     if let Ok(scanner) = std::env::current_exe() {
         rescan(all_folders, all, scanner);
     }
@@ -396,6 +414,10 @@ fn start_instance(
     rate: u32,
 ) -> Result<SharedPlugin, String> {
     window::catch_x_errors();
+    #[cfg(target_os = "android")]
+    if matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
+        return super::remote::start(desc, state, rate);
+    }
     let lib = file.get()?;
     let plugin = lib.create(&desc.id)?;
     {
