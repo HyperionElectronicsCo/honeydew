@@ -290,6 +290,66 @@ fn obct_page_ranges(
     pages
 }
 
+/// Draw one OBCT dial and report its module parameter index when it changes.
+#[allow(clippy::too_many_arguments)]
+fn add_obct_knob(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    plugin: &crate::song::plugin::PluginRef,
+    module: &mut ModuleInstance,
+    channel_id: i32,
+    ink: Color32,
+    disabled: bool,
+    control_rect: Rect,
+    name: &str,
+    label: &str,
+    changed: &mut Vec<i32>,
+    pressed: &mut Option<i32>,
+) {
+    let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else {
+        return;
+    };
+    let module_index = index + 1;
+    let steps = match name {
+        "Voice Mode" => Some(2),
+        "Filter Routing" => Some(1),
+        "Osc 1 Table" | "Osc 2 Table" | "Osc 3 Table" => Some(9),
+        "Osc 1 Warp Mode" | "Osc 2 Warp Mode" | "Osc 3 Warp Mode" => Some(6),
+        "Osc 1 Unison" | "Osc 2 Unison" | "Osc 3 Unison" => Some(4),
+        "Osc 1 Route" | "Osc 2 Route" | "Osc 3 Route" => Some(2),
+        "Filter 1 Type" | "Filter 2 Type" => Some(6),
+        _ if name.starts_with("Mod ") && name.ends_with(" Source") => Some(21),
+        _ if name.starts_with("Mod ") && name.ends_with(" Dest") => Some(25),
+        _ => None,
+    };
+    let control = Control {
+        label_font: FontSize::Pt10,
+        disabled,
+        steps,
+        ..Control::new(
+            ui.id().with(("obct-front", channel_id, module.instance_id, param.id)),
+            control_rect,
+            label,
+            ink,
+            param.default,
+        )
+    };
+    let Some(value) = module.params.get_mut(module_index) else {
+        return;
+    };
+    let display = |v: f32| {
+        plugins::param_text(channel_id, module.instance_id, module_index, v)
+            .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
+    };
+    let response = widgets::knob(ui, cx, &control, value, display);
+    if response.changed() {
+        changed.push(module_index as i32);
+    }
+    if response.is_pointer_button_down_on() || response.changed() {
+        *pressed = Some(module_index as i32);
+    }
+}
+
 /// Honeydew-native OBCT editor, matching the plugin's 1200x620 front-panel layout.
 /// Controls bind directly to the hosted plugin's normalized parameter array, so this
 /// editor is shared by CLAP and VST3 and remains usable on Android.
