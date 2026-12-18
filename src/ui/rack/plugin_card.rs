@@ -205,8 +205,8 @@ fn paint_obct_rack_surface(
     content: Rect,
     row: Rect,
     cx: &UiCtx,
-    page: usize,
-    ranges: &[(usize, usize, usize)],
+    _page: usize,
+    _ranges: &[(usize, usize, usize)],
 ) {
     let painter = ui.painter();
     let scale = cx.m.u(1.0);
@@ -524,11 +524,21 @@ fn show_obct_panel(
     for n in 1..=3 {
         let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
         let col_w = (osc_w - 24.0) / 3.0;
-        // Table, unison and warp mode are editable on the oscillator parameter page.
+        // Show the live table, unison and warp choices; edit them on the oscillator page.
+        let mut chips = Vec::new();
+        for suffix in ["Table", "Unison", "Warp Mode"] {
+            let name = format!("Osc {n} {suffix}");
+            if let Some(index) = plugin.params.iter().position(|p| p.name == name) {
+                let value = module.params.get(index + 1).copied().unwrap_or(0.0);
+                let shown = plugins::param_text(channel_id, module.instance_id, index + 1, value)
+                    .unwrap_or_else(|| format!("{:.0}", value * 100.0));
+                chips.push(format!("{suffix}: {shown}"));
+            }
+        }
         painter.text(
             pos2(ox + (x + 14.0) * scale, oy + 54.0 * scale),
             Align2::LEFT_TOP,
-            "TABLE  ·  UNISON  ·  WARP MODE",
+            chips.join("   ·   "),
             cx.m.font_id(FontSize::Pt8),
             muted,
         );
