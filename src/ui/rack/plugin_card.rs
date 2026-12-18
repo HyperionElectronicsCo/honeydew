@@ -287,9 +287,9 @@ fn obct_page_ranges(
     pages
 }
 
-/// The full OBCT front panel, laid out to match the plugin's 1200x620 framebuffer design.
-/// Honeydew renders this natively so it works for both CLAP and VST3 and controls the
-/// normal hosted parameter state (rather than depending on a format-specific GUI extension).
+/// Honeydew-native OBCT editor, matching the plugin's 1200x620 front-panel layout.
+/// Controls bind directly to the hosted plugin's normalized parameter array, so this
+/// editor is shared by CLAP and VST3 and remains usable on Android.
 #[allow(clippy::too_many_arguments)]
 fn show_obct_panel(
     ui: &mut Ui,
@@ -303,106 +303,249 @@ fn show_obct_panel(
     plugin: &crate::song::plugin::PluginRef,
     _ranges: &[(usize, usize, usize)],
 ) -> (Vec<i32>, Option<i32>) {
-    let panel = Rect::from_min_max(pos2(content.left(), row.bottom()), content.max);
-    let sx = panel.width() / 1200.0;
-    let sy = panel.height() / 562.0;
-    let scale = sx.min(sy).max(0.05);
+    let panel = Rect::from_min_max(content.left_bottom() + vec2(0.0, 0.0), content.right_bottom());
+    let scale = (panel.width() / 1200.0).min(panel.height() / 562.0).max(0.05);
     let ox = panel.left() + (panel.width() - 1200.0 * scale) * 0.5;
     let oy = panel.top() + (panel.height() - 562.0 * scale) * 0.5;
-    let map = |x: f32, y: f32, w: f32, h: f32| {
-        Rect::from_min_size(pos2(ox + x * scale, oy + (y - 58.0) * scale), vec2(w * scale, h * scale))
+    let rect = |x: f32, y: f32, w: f32, h: f32| {
+        Rect::from_min_size(
+            pos2(ox + x * scale, oy + (y - 58.0) * scale),
+            vec2(w * scale, h * scale),
+        )
     };
+
     let painter = ui.painter();
     let bg = Color32::from_rgb(16, 18, 23);
     let card_bg = Color32::from_rgb(28, 31, 39);
-    let header = Color32::from_rgb(24, 27, 34);
     let border = Color32::from_rgb(48, 53, 64);
     let accent = Color32::from_rgb(232, 163, 61);
-    let text = Color32::from_rgb(226, 229, 236);
-    let dim = Color32::from_rgb(128, 135, 150);
-    painter.rect_filled(panel, 7.0 * scale, bg);
-    painter.rect_filled(map(0.0, 58.0, 1200.0, 2.0), 0.0, accent);
-    painter.text(pos2(ox + 40.0 * scale, oy + 22.0 * scale), Align2::LEFT_TOP, "WAVETABLE SYNTHESIZER", cx.m.font_id(FontSize::Pt10), dim);
-    painter.text(pos2(ox + 1174.0 * scale, oy + 14.0 * scale), Align2::RIGHT_TOP, "INDIGENOUS ORCHESTRA'S - OBCT", cx.m.font_id(FontSize::Pt10), accent);
+    let primary = Color32::from_rgb(226, 229, 236);
+    let muted = Color32::from_rgb(128, 135, 150);
+    painter.rect_filled(panel, 0.0, bg);
+    painter.rect_filled(rect(0.0, 0.0, 1200.0, 58.0), 0.0, Color32::from_rgb(24, 27, 34));
+    painter.rect_filled(rect(0.0, 58.0, 1200.0, 2.0), 0.0, accent);
+    painter.rect_filled(rect(24.0, 20.0, 6.0, 22.0), 0.0, accent);
+    painter.text(
+        pos2(ox + 40.0 * scale, oy + 22.0 * scale),
+        Align2::LEFT_TOP,
+        "WAVETABLE SYNTHESIZER",
+        cx.m.font_id(FontSize::Pt10),
+        muted,
+    );
+    painter.text(
+        pos2(ox + 1174.0 * scale, oy + 18.0 * scale),
+        Align2::RIGHT_TOP,
+        "INDIGENOUS ORCHESTRA'S - OBCT",
+        cx.m.font_id(FontSize::Pt10),
+        accent,
+    );
+
     let draw_card = |x: f32, y: f32, w: f32, h: f32, title: &str| {
-        let r = map(x, y, w, h);
-        painter.rect_filled(r, 6.0 * scale, border);
-        painter.rect_filled(r.shrink(1.0 * scale), 5.0 * scale, card_bg);
-        painter.text(pos2(r.left() + 14.0 * scale, r.top() + 10.0 * scale), Align2::LEFT_TOP, title, cx.m.font_id(FontSize::Pt10), accent);
-        painter.line_segment([pos2(r.left()+14.0*scale,r.top()+28.0*scale),pos2(r.right()-14.0*scale,r.top()+28.0*scale)], eframe::egui::Stroke::new(scale,border));
+        let r = rect(x, y, w, h);
+        painter.rect_filled(r, 7.0 * scale, border);
+        painter.rect_filled(r.shrink(1.0 * scale), 6.0 * scale, card_bg);
+        painter.text(
+            pos2(r.left() + 14.0 * scale, r.top() + 10.0 * scale),
+            Align2::LEFT_TOP,
+            title,
+            cx.m.font_id(FontSize::Pt10),
+            accent,
+        );
+        painter.line_segment(
+            [
+                pos2(r.left() + 14.0 * scale, r.top() + 28.0 * scale),
+                pos2(r.right() - 14.0 * scale, r.top() + 28.0 * scale),
+            ],
+            eframe::egui::Stroke::new(scale, border),
+        );
     };
-    let osc_w = (1200.0 - 36.0 - 28.0) / 3.0;
+
+    // Exact card geometry from OBCT's own panel renderer.
+    let margin = 18.0;
+    let gutter = 14.0;
+    let osc_w = (1200.0 - 2.0 * margin - 2.0 * gutter) / 3.0;
     for n in 1..=3 {
-        draw_card(18.0 + (n as f32-1.0)*(osc_w+14.0), 74.0, osc_w, 232.0, &format!("OSCILLATOR {n}"));
+        let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
+        draw_card(x, 74.0, osc_w, 232.0, &format!("OSCILLATOR {n}"));
     }
-    draw_card(18.0, 320.0, 392.0, 130.0, "FILTER 1");
-    draw_card(424.0, 320.0, 392.0, 130.0, "FILTER 2");
-    draw_card(830.0, 320.0, 352.0, 130.0, "ENVELOPE 1 - AMP");
-    draw_card(18.0, 464.0, 352.0, 130.0, "ENVELOPE 2");
-    draw_card(384.0, 464.0, 440.0, 130.0, "MODULATION MATRIX");
-    draw_card(838.0, 464.0, 344.0, 130.0, "DELAY + REVERB");
+    let filter_w = 392.0;
+    for n in 1..=2 {
+        draw_card(margin + (n as f32 - 1.0) * (filter_w + gutter), 320.0, filter_w, 130.0, &format!("FILTER {n}"));
+    }
+    let env_w = 352.0;
+    draw_card(margin + 2.0 * (filter_w + gutter), 320.0, env_w, 130.0, "ENV 1 - AMP");
+    draw_card(margin, 464.0, env_w, 130.0, "ENV 2");
+    draw_card(margin + env_w + gutter, 464.0, 440.0, 130.0, "MOD MATRIX");
+    draw_card(margin + env_w + gutter + 440.0 + gutter, 464.0, 344.0, 130.0, "DELAY + REVERB");
 
     let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
     let mut changed = Vec::new();
     let mut pressed = None;
-    let mut add_control = |name: &str, label: &str, rect: Rect| {
-        let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else { return; };
-        let param_index = index + 1;
+
+    // A parameter name is the stable contract shared by the CLAP and VST3 adapters.
+    // Stepped controls snap to the plugin's enumerated choices while remaining normalized
+    // in the song, exactly like Honeydew's other hosted plugin parameters.
+    let mut add_knob = |name: &str, label: &str, x: f32, y: f32, w: f32, h: f32| {
+        let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else {
+            return;
+        };
+        let module_index = index + 1;
+        let steps = match name {
+            "Voice Mode" => Some(2),
+            "Voice Mode" | "Filter Routing" => Some(1),
+            "Osc 1 Table" | "Osc 2 Table" | "Osc 3 Table" => Some(9),
+            "Osc 1 Warp Mode" | "Osc 2 Warp Mode" | "Osc 3 Warp Mode" => Some(6),
+            "Osc 1 Unison" | "Osc 2 Unison" | "Osc 3 Unison" => Some(4),
+            "Osc 1 Route" | "Osc 2 Route" | "Osc 3 Route" => Some(2),
+            "Filter 1 Type" | "Filter 2 Type" => Some(6),
+            _ if name.starts_with("Mod ") && name.ends_with(" Source") => Some(21),
+            _ if name.starts_with("Mod ") && name.ends_with(" Dest") => Some(25),
+            _ => None,
+        };
         let control = Control {
             label_font: FontSize::Pt10,
             disabled,
-            ..Control::new(ui.id().with(("obct-full", channel_id, module.instance_id, param.id)), rect, label, ink, param.default)
+            steps,
+            ..Control::new(
+                ui.id().with(("obct-front", channel_id, module.instance_id, param.id)),
+                rect(x, y, w, h),
+                label,
+                ink,
+                param.default,
+            )
         };
-        let Some(value) = module.params.get_mut(param_index) else { return; };
-        let display = |v: f32| plugins::param_text(channel_id, module.instance_id, param_index, v)
-            .unwrap_or_else(|| format!("{:.0}%", v * 100.0));
+        let Some(value) = module.params.get_mut(module_index) else {
+            return;
+        };
+        let display = |v: f32| {
+            plugins::param_text(channel_id, module.instance_id, module_index, v)
+                .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
+        };
         let response = widgets::knob(ui, cx, &control, value, display);
-        if response.changed() { changed.push(param_index as i32); }
-        if response.is_pointer_button_down_on() || response.changed() { pressed = Some(param_index as i32); }
+        if response.changed() {
+            changed.push(module_index as i32);
+        }
+        if response.is_pointer_button_down_on() || response.changed() {
+            pressed = Some(module_index as i32);
+        }
     };
-    // Oscillator banks: six primary controls each, with per-oscillator values/labels.
+
+    // Three oscillator banks. The first row carries table/unison selectors, with
+    // the six principal controls below in the same order as OBCT's native panel.
     for n in 1..=3 {
-        let x = 18.0 + (n as f32-1.0)*(osc_w+14.0);
-        let col_w = (osc_w-24.0)/3.0;
-        let controls = [("Level","LEVEL"),("Position","POS"),("Coarse","COARSE"),("Fine","FINE"),("Warp","WARP"),("Detune","DETUNE")];
-        for (k,(suffix,label)) in controls.iter().enumerate() {
-            let cxp=x+12.0+col_w/2.0+(k%3) as f32*col_w;
-            let yp=74.0+66.0+(k/3) as f32*80.0;
-            let name=format!("Osc {n} {suffix}");
-            add_control(&name,label,map(cxp-48.0,yp,96.0,78.0));
+        let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
+        let col_w = (osc_w - 24.0) / 3.0;
+        add_knob(&format!("Osc {n} Table"), "TABLE", x + 12.0, 106.0, col_w, 48.0);
+        add_knob(&format!("Osc {n} Unison"), "UNISON", x + 12.0 + col_w, 106.0, col_w, 48.0);
+        add_knob(&format!("Osc {n} Warp Mode"), "WARP MODE", x + 12.0 + 2.0 * col_w, 106.0, col_w, 48.0);
+        for (k, (suffix, label)) in [
+            ("Level", "LEVEL"),
+            ("Pos", "POS"),
+            ("Coarse", "COARSE"),
+            ("Fine", "FINE"),
+            ("Warp", "WARP"),
+            ("Detune", "DETUNE"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let cxp = x + 12.0 + col_w * (k % 3) as f32 + col_w * 0.5;
+            let yp = 74.0 + 66.0 + (k / 3) as f32 * 80.0;
+            add_knob(&format!("Osc {n} {suffix}"), label, cxp - 48.0, yp, 96.0, 78.0);
         }
-        let table=format!("Osc {n} Table");
-        let _=table;
     }
-    // Filter banks and ADSR envelopes.
+
+    // Two filters, including their type selectors and all four front-panel dials.
     for n in 1..=2 {
-        let x=18.0+(n as f32-1.0)*406.0;
-        let col_w=(392.0-24.0)/4.0;
-        for (k,(suffix,label)) in [("Cutoff","CUTOFF"),("Resonance","RES"),("Drive","DRIVE"),("Keytrack","KEY")].iter().enumerate() {
-            add_control(&format!("Filter {n} {suffix}"),label,map(x+12.0+k as f32*col_w,354.0,col_w,82.0));
+        let x = margin + (n as f32 - 1.0) * (filter_w + gutter);
+        let col_w = (filter_w - 24.0) / 4.0;
+        add_knob(&format!("Filter {n} Type"), "TYPE", x + 12.0, 350.0, col_w, 30.0);
+        for (k, (suffix, label)) in [
+            ("Cutoff", "CUTOFF"),
+            ("Resonance", "RES"),
+            ("Drive", "DRIVE"),
+            ("Keytrack", "KEY"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_knob(&format!("Filter {n} {suffix}"), label, x + 12.0 + k as f32 * col_w, 354.0, col_w, 82.0);
         }
     }
+
+    // Amp and modulation envelopes.
     for n in 1..=2 {
-        let x=if n==1 {830.0} else {18.0};
-        let w=if n==1 {352.0} else {352.0};
-        let col_w=(w-24.0)/4.0;
-        for (k,(suffix,label)) in [("Attack","A"),("Decay","D"),("Sustain","S"),("Release","R")].iter().enumerate() {
-            add_control(&format!("Env {n} {suffix}"),label,map(x+12.0+k as f32*col_w,388.0+(n as f32-1.0)*144.0,col_w,82.0));
+        let x = if n == 1 { margin + 2.0 * (filter_w + gutter) } else { margin };
+        let col_w = (env_w - 24.0) / 4.0;
+        for (k, (suffix, label)) in [
+            ("Attack", "A"),
+            ("Decay", "D"),
+            ("Sustain", "S"),
+            ("Release", "R"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_knob(&format!("Env {n} {suffix}"), label, x + 12.0 + k as f32 * col_w, 388.0 + (n as f32 - 1.0) * 144.0, col_w, 82.0);
         }
     }
-    // Show the first active modulation slots as real controls, plus all delay/reverb controls.
-    for n in 1..=3 {
-        let x=398.0;
-        let y=496.0+(n as f32-1.0)*28.0;
-        add_control(&format!("Mod {n} Source"),"SOURCE",map(x,y,112.0,28.0));
-        add_control(&format!("Mod {n} Dest"),"DEST",map(x+112.0,y,112.0,28.0));
-        add_control(&format!("Mod {n} Amount"),"AMOUNT",map(x+224.0,y,112.0,28.0));
+
+    // Delay and reverb, matching the five dials in the native front panel.
+    let fx_x = margin + env_w + gutter + 440.0 + gutter;
+    let fx_w = (344.0 - 24.0) / 5.0;
+    for (k, (name, label)) in [
+        ("Delay Time", "TIME"),
+        ("Delay Feedback", "FDBK"),
+        ("Delay Mix", "DLY MIX"),
+        ("Reverb Size", "SIZE"),
+        ("Reverb Mix", "REV MIX"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        add_knob(name, label, fx_x + 12.0 + k as f32 * fx_w, 498.0, fx_w, 82.0);
     }
-    for (k,(name,label)) in [("Delay Time","TIME"),("Delay Feedback","FDBK"),("Delay Mix","DLY MIX"),("Reverb Size","SIZE"),("Reverb Mix","REV MIX")].iter().enumerate() {
-        let cw=(344.0-24.0)/5.0;
-        add_control(name,label,map(850.0+k as f32*cw,498.0,cw,82.0));
+
+    // Modulation matrix: display each live route in the same panel region. The complete
+    // source/destination/amount parameter set remains reachable through the parameter pages.
+    let mod_x = margin + env_w + gutter;
+    let mut line = 0;
+    for slot in 1..=10 {
+        let source = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Source"));
+        let destination = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Dest"));
+        let amount = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Amount"));
+        let (Some(s), Some(d), Some(a)) = (source, destination, amount) else { continue; };
+        let sv = module.params.get(s + 1).copied().unwrap_or(0.0);
+        let dv = module.params.get(d + 1).copied().unwrap_or(0.0);
+        let av = module.params.get(a + 1).copied().unwrap_or(0.0);
+        if sv <= 0.0001 || dv <= 0.0001 || av.abs() <= 0.0001 { continue; }
+        let y = oy + (500.0 - 58.0 + line as f32 * 18.0) * scale;
+        painter.text(
+            pos2(ox + (mod_x + 14.0) * scale, y),
+            Align2::LEFT_TOP,
+            format!("ROUTE {slot}"),
+            cx.m.font_id(FontSize::Pt8),
+            primary,
+        );
+        painter.text(
+            pos2(ox + (mod_x + 426.0) * scale, y),
+            Align2::RIGHT_TOP,
+            format!("{:.0}%", av * 100.0),
+            cx.m.font_id(FontSize::Pt8),
+            accent,
+        );
+        line += 1;
+        if line == 5 { break; }
     }
-    // The native panel renderer's inactive/secondary controls remain accessible in Honeydew's
-    // standard plugin parameter pages, while this front page mirrors its designed main panel.
+    if line == 0 {
+        painter.text(
+            pos2(ox + (mod_x + 14.0) * scale, oy + 442.0 * scale),
+            Align2::LEFT_TOP,
+            "NO ASSIGNMENTS",
+            cx.m.font_id(FontSize::Pt8),
+            muted,
+        );
+    }
+
     (changed, pressed)
 }
