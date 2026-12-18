@@ -343,7 +343,7 @@ fn show_obct_panel(
         let unit = cx.m.u(4.5);
         let columns = ((panel.width() / unit).floor() as usize).max(1);
         let cell_w = panel.width() / columns as f32;
-        let cell_h = cell_w.min((panel.height() - 42.0 * scale).max(unit));
+        let cell_h = unit.min((panel.height() - 42.0 * scale).max(1.0));
         let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
         let mut changed = Vec::new();
         let mut pressed = None;
