@@ -274,18 +274,26 @@ fn obct_page_ranges(
     let rows = (((content.height() - ROW * u) / (4.5 * u)).floor() as usize).max(1);
     let capacity = columns.saturating_mul(rows).max(1);
     let mut pages = Vec::new();
-    for section in 0..OBCT_SECTIONS.len() {
-        let indices: Vec<usize> = plugin
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(index, param)| (obct_section(&param.name) == section).then_some(index))
-            .collect();
-        for chunk in indices.chunks(capacity) {
-            if let (Some(first), Some(last)) = (chunk.first(), chunk.last()) {
-                pages.push((section, *first, *last + 1));
-            }
+    // The renderer consumes contiguous parameter ranges. Keep each page within
+    // one contiguous run instead of joining non-adjacent indices from a section:
+    // plugin parameter order is defined by the plugin and sections need not be
+    // stored together.
+    let mut run_start = 0;
+    while run_start < plugin.params.len() {
+        let section = obct_section(&plugin.params[run_start].name);
+        let mut run_end = run_start + 1;
+        while run_end < plugin.params.len()
+            && obct_section(&plugin.params[run_end].name) == section
+        {
+            run_end += 1;
         }
+        let mut page_start = run_start;
+        while page_start < run_end {
+            let page_end = (page_start + capacity).min(run_end);
+            pages.push((section, page_start, page_end));
+            page_start = page_end;
+        }
+        run_start = run_end;
     }
     pages
 }
