@@ -377,16 +377,15 @@ fn show_obct_panel(
         )
     };
 
-    let painter = ui.painter();
     let bg = Color32::from_rgb(16, 18, 23);
 
     // Secondary pages expose all exported parameters, including those not drawn on the front panel.
     if card.page > 0 {
-        painter.rect_filled(panel, 7.0 * scale, bg);
+        ui.painter().rect_filled(panel, 7.0 * scale, bg);
         let Some((section, first, end)) = ranges.get(card.page - 1).copied() else {
             return (Vec::new(), None);
         };
-        painter.text(
+        ui.painter().text(
             pos2(panel.left() + 18.0 * scale, panel.top() + 14.0 * scale),
             Align2::LEFT_TOP,
             OBCT_SECTIONS.get(section).copied().unwrap_or("OBCT PARAMETERS"),
