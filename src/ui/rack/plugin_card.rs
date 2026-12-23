@@ -515,10 +515,6 @@ fn show_obct_panel(
     let mut changed = Vec::new();
     let mut pressed = None;
 
-    let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
-    let mut changed = Vec::new();
-    let mut pressed = None;
-
     // Three oscillator banks. The first row carries table/unison selectors, with
     // the six principal controls below in the same order as OBCT's native panel.
     for n in 1..=3 {
