@@ -39,8 +39,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libclang-dev libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev cmake
-      - name: Check formatting
+      - name: Format and check Rust sources
         run: |
+          cargo fmt --package honeydew
           cargo fmt --package honeydew -- --check
           for manifest in crates/*/Cargo.toml; do cargo fmt --manifest-path "$manifest" -- --check; done
       - name: Run Clippy
