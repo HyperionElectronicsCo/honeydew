@@ -392,7 +392,7 @@ fn show_obct_panel(
             cx.m.font_id(FontSize::Pt10),
             Color32::from_rgb(232, 163, 61),
         );
-        painter.line_segment(
+        ui.painter().line_segment(
             [
                 pos2(panel.left() + 18.0 * scale, panel.top() + 34.0 * scale),
                 pos2(panel.right() - 18.0 * scale, panel.top() + 34.0 * scale),
@@ -448,6 +448,9 @@ fn show_obct_panel(
         }
         return (changed, pressed);
     }
+    // Keep an owned painter handle; unlike a borrowed Ui painter this does not
+    // prevent the parameter controls below from mutably borrowing `ui`.
+    let painter = ui.painter().clone();
     let card_bg = Color32::from_rgb(28, 31, 39);
     let border = Color32::from_rgb(48, 53, 64);
     let accent = Color32::from_rgb(232, 163, 61);
