@@ -200,7 +200,16 @@ pub fn find(format: &str, id: &str) -> Option<&'static Builtin> {
 
 /// The built-in plugin a module's `plugin` is, if any.
 pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
-    find(&plugin.format, &plugin.id)
+    // Prefer the stable saved CLAP id. Older/imported song files can have a stale id or
+    // format alias while retaining the built-in's exact display name; recover those as
+    // linked built-ins instead of trying to dlopen their obsolete external path on Android.
+    find(&plugin.format, &plugin.id).or_else(|| {
+        let format = plugin.format.trim().to_ascii_lowercase();
+        if !matches!(format.as_str(), "clap" | "clap-plugin") {
+            return None;
+        }
+        all().iter().find(|builtin| builtin.name.eq_ignore_ascii_case(&plugin.name))
+    })
 }
 
 /// The controllers (0.4.9), by CLAP id: they put out a value (MIDI, `os_clap`'s `control_fx`) that their
