@@ -1,7 +1,7 @@
-//! A plugin module's card content (\`crate::plugins\`): a status line (the format and vendor, the plugin's latency,
+//! A plugin module's card content (`crate::plugins`): a status line (the format and vendor, the plugin's latency,
 //! or why it is not running) and its params as controls, a page at a time (the header's pop-out button opens the
 //! plugin's own window). The sliders are the generic editor where the plugin has no window of its own (or it failed),
-//! and each is a bound control: the recent control for REC and the CTRL menu, its moves \`SetParam\`s.
+//! and each is a bound control: the recent control for REC and the CTRL menu, its moves `SetParam`s.
 
 use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 
@@ -19,7 +19,7 @@ const SLIDER: f32 = 1.5;
 /// The page buttons' width, in U.
 const PAGE_W: f32 = 1.5;
 
-/// Display names for the ten OBCT parameter groups, indexed by \`obct_section\`.
+/// Display names for the ten OBCT parameter groups, indexed by `obct_section`.
 const OBCT_SECTIONS: [&str; 10] = [
     "Global",
     "Oscillator 1",
@@ -39,7 +39,7 @@ pub(super) struct PluginCard {
     page: usize,
 }
 
-/// Draws module \`module\`'s plugin card in \`content\` (the module is on the channel with id \`channel_id\`); \`ink\` is the
+/// Draws module `module`'s plugin card in `content` (the module is on the channel with id `channel_id`); `ink` is the
 /// channel colour. Returns the params the user moved (module indices, ≥ 1) and the last one pressed.
 pub(super) fn show(
     ui: &mut Ui,
@@ -238,7 +238,7 @@ fn obct_section(name: &str) -> usize {
 const OBCT_CELL_W: f32 = 2.7;
 const OBCT_CELL_H: f32 = 2.6;
 
-/// How many knob columns and rows fit in \`width\` × \`height\` points, at least one of each.
+/// How many knob columns and rows fit in `width` × `height` points, at least one of each.
 fn obct_grid(width: f32, height: f32, u: f32) -> (usize, usize) {
     let fit = |space: f32, cell: f32| ((space / (cell * u)).floor() as usize).max(1);
     (fit(width, OBCT_CELL_W), fit(height, OBCT_CELL_H))
@@ -321,7 +321,7 @@ fn obct_label(name: &str) -> String {
     label
 }
 
-/// The number of choices of a stepped OBCT parameter, \`None\` for a continuous one (\`obct_params.h\`).
+/// The number of choices of a stepped OBCT parameter, `None` for a continuous one (`obct_params.h`).
 fn obct_steps(name: &str) -> Option<usize> {
     Some(match name {
         "Voice Mode" => 3,
