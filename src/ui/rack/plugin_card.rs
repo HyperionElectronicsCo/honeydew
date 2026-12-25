@@ -1,13 +1,14 @@
-//! A plugin module's card content (`crate::plugins`): a status line (the format and vendor, the plugin's latency,
+//! A plugin module's card content (\`crate::plugins\`): a status line (the format and vendor, the plugin's latency,
 //! or why it is not running) and its params as controls, a page at a time (the header's pop-out button opens the
 //! plugin's own window). The sliders are the generic editor where the plugin has no window of its own (or it failed),
-//! and each is a bound control: the recent control for REC and the CTRL menu, its moves `SetParam`s.
+//! and each is a bound control: the recent control for REC and the CTRL menu, its moves \`SetParam\`s.
 
 use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 
 use crate::metrics::FontSize;
 use crate::plugins::{self, State};
 use crate::song::ModuleInstance;
+use crate::song::plugin::PluginParam;
 use crate::ui::UiCtx;
 use crate::ui::widgets::{self, Control};
 
@@ -18,7 +19,7 @@ const SLIDER: f32 = 1.5;
 /// The page buttons' width, in U.
 const PAGE_W: f32 = 1.5;
 
-/// Display names for the ten OBCT parameter groups, indexed by `obct_section`.
+/// Display names for the ten OBCT parameter groups, indexed by \`obct_section\`.
 const OBCT_SECTIONS: [&str; 10] = [
     "Global",
     "Oscillator 1",
@@ -38,7 +39,7 @@ pub(super) struct PluginCard {
     page: usize,
 }
 
-/// Draws module `module`'s plugin card in `content` (the module is on the channel with id `channel_id`); `ink` is the
+/// Draws module \`module\`'s plugin card in \`content\` (the module is on the channel with id \`channel_id\`); \`ink\` is the
 /// channel colour. Returns the params the user moved (module indices, ≥ 1) and the last one pressed.
 pub(super) fn show(
     ui: &mut Ui,
@@ -67,7 +68,7 @@ pub(super) fn show(
     // Keep an owned plugin handle so rendering can mutably access module parameters.
     let plugin = module.file.plugin.clone();
     let plugin_ref = plugin.as_deref();
-    let obct_ranges = plugin_ref
+    let obct = plugin_ref
         .filter(|p| {
             p.params.iter().any(|param| {
                 param.name.starts_with("Osc 1")
@@ -75,13 +76,20 @@ pub(super) fn show(
                     || param.name.starts_with("Osc 3")
             })
         })
-        .map(|p| obct_page_ranges(p, content, u));
+        .map(|p| {
+            let (columns, rows) = obct_grid(content.width(), content.height() - ROW * u, u);
+            obct_pages(&p.params, columns, rows)
+        });
+    // Painted first, so that the status line and the page buttons stay on top of it.
+    if obct.is_some() {
+        paint_obct_rack_surface(ui, content, row);
+    }
     let count = module.params.len().saturating_sub(1);
     let per_page = (((content.height() - ROW * u) / (SLIDER * u)).floor() as usize).max(1);
-    // Page zero is the designed front panel; remaining pages expose every parameter group.
-    let pages = obct_ranges
+    let pages = obct
         .as_ref()
-        .map_or_else(|| count.div_ceil(per_page).max(1), |ranges| ranges.len() + 1);
+        .map_or_else(|| count.div_ceil(per_page), Vec::len)
+        .max(1);
     card.page = card.page.min(pages.saturating_sub(1));
     if pages > 1 {
         for (k, (label, step)) in [("<", -1isize), (">", 1)].into_iter().enumerate() {
@@ -107,36 +115,25 @@ pub(super) fn show(
             }
             Some(info) => {
                 let mut s = p.format_label().to_owned();
-                if !p.vendor.is_empty() {
+                // An OBCT page names its section instead of the vendor, to fit the row.
+                let section = obct.as_ref().and_then(|o| o.get(card.page));
+                if section.is_none() && !p.vendor.is_empty() {
                     s = format!("{s} · {}", p.vendor);
                 }
                 if info.latency > 0 {
                     s = format!("{s} · latency {} samples", info.latency);
                 }
+                if let Some(page) = section {
+                    s = format!("{s} · {}", OBCT_SECTIONS[page.section]);
+                }
                 if pages > 1 {
-                    if let Some(ranges) = &obct_ranges {
-                        if card.page == 0 {
-                            s = format!("{s} · Front Panel · 1/{pages}");
-                        } else if let Some((section, _, _)) = ranges.get(card.page - 1) {
-                            s = format!(
-                                "{s} · {} · {}/{}",
-                                OBCT_SECTIONS[*section],
-                                card.page + 1,
-                                pages
-                            );
-                        }
-                    } else {
-                        s = format!("{s} · {}/{pages}", card.page + 1);
-                    }
+                    s = format!("{s} · {}/{pages}", card.page + 1);
                 }
                 s
             }
             None => format!("{} · not running", p.format_label()),
         },
     };
-    if let Some(ranges) = obct_ranges.as_deref() {
-        paint_obct_rack_surface(ui, content, row, cx, card.page, ranges);
-    }
     let status_rect = row.with_max_x(right).shrink2(vec2(0.2 * u, 0.0));
     let font = m.font_id(FontSize::Pt10);
     widgets::truncated(
@@ -145,16 +142,19 @@ pub(super) fn show(
         Align2::LEFT_CENTER,
         &status,
         font,
-        text,
+        // The OBCT surface is dark in every theme.
+        if obct.is_some() {
+            Color32::from_rgb(226, 229, 236)
+        } else {
+            text
+        },
         5,
     );
 
     // OBCT CLAP and VST3 share a dedicated branded rack surface. Keep other plugins
     // on Honeydew's generic parameter editor.
-    if let (Some(p), Some(ranges)) = (plugin_ref, obct_ranges.as_deref()) {
-        return show_obct_panel(
-            ui, cx, content, row, channel_id, module, card, ink, p, ranges,
-        );
+    if let (Some(p), Some(page)) = (plugin_ref, obct.as_ref().and_then(|o| o.get(card.page))) {
+        return show_obct_panel(ui, cx, content, row, channel_id, module, ink, p, page);
     }
 
     // The params of the generic plugin page.
@@ -195,49 +195,19 @@ pub(super) fn show(
     (changed, pressed)
 }
 
-/// Draw the OBCT-specific rack skin behind its interactive parameter controls.
-///
-/// This is Honeydew's in-process editor surface (not a native plugin window): it
-/// keeps the synth's charcoal/amber identity visible on Android and desktop while
-/// the existing widgets continue to write normal hosted-plugin parameter changes.
-fn paint_obct_rack_surface(
-    ui: &Ui,
-    content: Rect,
-    row: Rect,
-    cx: &UiCtx,
-    _page: usize,
-    _ranges: &[(usize, usize, usize)],
-) {
+/// Draw the OBCT-specific rack skin behind its controls: charcoal, with an amber rule under the status row.
+/// Sizes are in points.
+fn paint_obct_rack_surface(ui: &Ui, content: Rect, row: Rect) {
     let painter = ui.painter();
-    let scale = cx.m.u(1.0);
-    let background = Color32::from_rgb(16, 18, 23);
-    let header = Color32::from_rgb(24, 27, 34);
-    let accent = Color32::from_rgb(232, 163, 61);
-    let border = Color32::from_rgb(48, 53, 64);
-    painter.rect_filled(content, 8.0 * scale, background);
-    painter.rect_filled(row, 8.0 * scale, header);
+    painter.rect_filled(content, 4.0, Color32::from_rgb(16, 18, 23));
+    painter.rect_filled(row, 4.0, Color32::from_rgb(24, 27, 34));
     painter.rect_filled(
-        Rect::from_min_max(
-            eframe::egui::pos2(content.left(), row.bottom() - 2.0 * scale),
-            eframe::egui::pos2(content.right(), row.bottom()),
-        ),
+        Rect::from_min_max(pos2(content.left(), row.bottom() - 2.0), row.right_bottom()),
         0.0,
-        accent,
-    );
-    painter.rect_stroke(
-        content,
-        8.0 * scale,
-        eframe::egui::Stroke::new(1.0 * scale, border),
-        eframe::egui::StrokeKind::Inside,
-    );
-    painter.line_segment(
-        [
-            eframe::egui::pos2(content.left() + 0.5 * scale, row.bottom()),
-            eframe::egui::pos2(content.right() - 0.5 * scale, row.bottom()),
-        ],
-        eframe::egui::Stroke::new(1.0 * scale, border),
+        Color32::from_rgb(232, 163, 61),
     );
 }
+
 /// OBCT parameter sections are derived from the stable parameter names exported by both wrappers.
 fn obct_section(name: &str) -> usize {
     if name.starts_with("Osc 1") {
@@ -254,7 +224,7 @@ fn obct_section(name: &str) -> usize {
         6
     } else if name.starts_with("LFO") {
         7
-    } else if name.starts_with("Mod ") {
+    } else if name.starts_with("Mod ") && name != "Mod Wheel" {
         8
     } else if name.starts_with("Insert") || name.starts_with("Delay") || name.starts_with("Reverb")
     {
@@ -264,103 +234,118 @@ fn obct_section(name: &str) -> usize {
     }
 }
 
-/// A page is (section, first parameter-list index, exclusive end).
-fn obct_page_ranges(
-    plugin: &crate::song::plugin::PluginRef,
-    content: Rect,
-    u: f32,
-) -> Vec<(usize, usize, usize)> {
-    let columns = ((content.width() / (4.5 * u)).floor() as usize).max(1);
-    let rows = (((content.height() - ROW * u) / (4.5 * u)).floor() as usize).max(1);
-    let capacity = columns.saturating_mul(rows).max(1);
+/// The smallest knob cell that keeps its label and value readable, in U.
+const OBCT_CELL_W: f32 = 2.7;
+const OBCT_CELL_H: f32 = 2.6;
+
+/// How many knob columns and rows fit in \`width\` × \`height\` points, at least one of each.
+fn obct_grid(width: f32, height: f32, u: f32) -> (usize, usize) {
+    let fit = |space: f32, cell: f32| ((space / (cell * u)).floor() as usize).max(1);
+    (fit(width, OBCT_CELL_W), fit(height, OBCT_CELL_H))
+}
+
+/// One page of OBCT knobs.
+struct ObctPage {
+    section: usize,
+    columns: usize,
+    /// Indices into the plugin's parameter list.
+    params: Vec<usize>,
+}
+
+/// The pages, section by section from Oscillator 1, with Global last.
+fn obct_pages(params: &[PluginParam], columns: usize, rows: usize) -> Vec<ObctPage> {
     let mut pages = Vec::new();
-    // The renderer consumes contiguous parameter ranges. Keep each page within
-    // one contiguous run instead of joining non-adjacent indices from a section:
-    // plugin parameter order is defined by the plugin and sections need not be
-    // stored together.
-    let mut run_start = 0;
-    while run_start < plugin.params.len() {
-        let section = obct_section(&plugin.params[run_start].name);
-        let mut run_end = run_start + 1;
-        while run_end < plugin.params.len()
-            && obct_section(&plugin.params[run_end].name) == section
-        {
-            run_end += 1;
-        }
-        let mut page_start = run_start;
-        while page_start < run_end {
-            let page_end = (page_start + capacity).min(run_end);
-            pages.push((section, page_start, page_end));
-            page_start = page_end;
-        }
-        run_start = run_end;
+    for section in (1..OBCT_SECTIONS.len()).chain([0]) {
+        // A modulation route is Source, Dest and Amount: keep each route on one row.
+        let columns = if section == 8 && columns >= 3 {
+            columns / 3 * 3
+        } else {
+            columns
+        };
+        let indices: Vec<usize> = (0..params.len())
+            .filter(|&i| obct_section(&params[i].name) == section)
+            .collect();
+        pages.extend(indices.chunks(columns * rows).map(|chunk| ObctPage {
+            section,
+            columns,
+            params: chunk.to_vec(),
+        }));
     }
     pages
 }
 
-/// Draw one OBCT dial and report its module parameter index when it changes.
-#[allow(clippy::too_many_arguments)]
-fn add_obct_knob(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    plugin: &crate::song::plugin::PluginRef,
-    module: &mut ModuleInstance,
-    channel_id: i32,
-    ink: Color32,
-    disabled: bool,
-    control_rect: Rect,
-    name: &str,
-    label: &str,
-    changed: &mut Vec<i32>,
-    pressed: &mut Option<i32>,
-) {
-    let Some((index, param)) = plugin.params.iter().enumerate().find(|(_, p)| p.name == name) else {
-        return;
-    };
-    let module_index = index + 1;
-    let steps = match name {
-        "Voice Mode" => Some(2),
-        "Filter Routing" => Some(1),
-        "Osc 1 Table" | "Osc 2 Table" | "Osc 3 Table" => Some(9),
-        "Osc 1 Warp Mode" | "Osc 2 Warp Mode" | "Osc 3 Warp Mode" => Some(6),
-        "Osc 1 Unison" | "Osc 2 Unison" | "Osc 3 Unison" => Some(4),
-        "Osc 1 Route" | "Osc 2 Route" | "Osc 3 Route" => Some(2),
-        "Filter 1 Type" | "Filter 2 Type" => Some(6),
-        _ if name.starts_with("Mod ") && name.ends_with(" Source") => Some(21),
-        _ if name.starts_with("Mod ") && name.ends_with(" Dest") => Some(25),
-        _ => None,
-    };
-    let control = Control {
-        label_font: FontSize::Pt10,
-        disabled,
-        steps,
-        ..Control::new(
-            ui.id().with(("obct-front", channel_id, module.instance_id, param.id)),
-            control_rect,
-            label,
-            ink,
-            param.default,
-        )
-    };
-    let Some(value) = module.params.get_mut(module_index) else {
-        return;
-    };
-    let display = |v: f32| {
-        plugins::param_text(channel_id, module.instance_id, module_index, v)
-            .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
-    };
-    let response = widgets::knob(ui, cx, &control, value, display);
-    if response.changed() {
-        changed.push(module_index as i32);
+/// A knob's short caption, so that neighbours do not run into each other.
+fn obct_label(name: &str) -> String {
+    // The page title already names the oscillator.
+    for n in 1..=3 {
+        if let Some(rest) = name.strip_prefix(&format!("Osc {n} ")) {
+            return rest.to_owned();
+        }
     }
-    if response.is_pointer_button_down_on() || response.changed() {
-        *pressed = Some(module_index as i32);
+    for (long, short) in [
+        ("Master Volume", "Volume"),
+        ("Velocity Sens", "Vel Sens"),
+        ("Sustain Pedal", "Pedal"),
+        ("Delay Ping-Pong", "Ping-Pong"),
+    ] {
+        if name == long {
+            return short.to_owned();
+        }
     }
+    let mut label = name.to_owned();
+    for (long, short) in [
+        ("ModOsc ", "Mod "),
+        ("Filter 1 ", "F1 "),
+        ("Filter 2 ", "F2 "),
+        ("Env ", "E"),
+        ("LFO ", "L"),
+        ("Insert ", "FX"),
+        ("Delay ", "Dly "),
+        ("Reverb ", "Rev "),
+        ("Mod 1", "1"),
+        ("Mod 2", "2"),
+        ("Mod 3", "3"),
+        ("Mod 4", "4"),
+        ("Mod 5", "5"),
+        ("Mod 6", "6"),
+        ("Mod 7", "7"),
+        ("Mod 8", "8"),
+        ("Mod 9", "9"),
+        ("Resonance", "Res"),
+        ("Feedback", "Fdbk"),
+        ("Damping", "Damp"),
+        ("Key Sync", "Sync"),
+    ] {
+        label = label.replace(long, short);
+    }
+    label
 }
 
-/// Honeydew-native OBCT editor, matching the plugin's 1200x620 front-panel layout.
-/// Controls bind directly to the hosted plugin's normalized parameter array, so this
-/// editor is shared by CLAP and VST3 and remains usable on Android.
+/// The number of choices of a stepped OBCT parameter, \`None\` for a continuous one (\`obct_params.h\`).
+fn obct_steps(name: &str) -> Option<usize> {
+    Some(match name {
+        "Voice Mode" => 3,
+        "Bend Range" => 25,
+        "Sustain Pedal" | "Filter Routing" | "Delay Ping-Pong" => 2,
+        "ModOsc Mode" => 6,
+        "ModOsc Pitch" => 73,
+        "Filter 1 Type" | "Filter 2 Type" => 7,
+        "Insert 1 Type" | "Insert 2 Type" => 6,
+        _ if name.ends_with(" Table") => 10,
+        _ if name.ends_with(" Coarse") => 73,
+        _ if name.ends_with(" Warp Mode") => 7,
+        _ if name.ends_with(" Unison") => 5,
+        _ if name.ends_with(" Route") => 3,
+        _ if name.ends_with(" Shape") => 6,
+        _ if name.ends_with(" Key Sync") => 2,
+        _ if name.ends_with(" Source") => 21,
+        _ if name.ends_with(" Dest") => 26,
+        _ => return None,
+    })
+}
+
+/// Honeydew's OBCT editor: one page of knobs in the card, shared by CLAP and VST3. Controls bind directly to the
+/// hosted plugin's normalized parameter array.
 #[allow(clippy::too_many_arguments)]
 fn show_obct_panel(
     ui: &mut Ui,
@@ -369,321 +354,109 @@ fn show_obct_panel(
     row: Rect,
     channel_id: i32,
     module: &mut ModuleInstance,
-    card: &PluginCard,
     ink: Color32,
     plugin: &crate::song::plugin::PluginRef,
-    ranges: &[(usize, usize, usize)],
+    page: &ObctPage,
 ) -> (Vec<i32>, Option<i32>) {
     let panel = Rect::from_min_max(pos2(content.left(), row.bottom()), content.max);
-    let scale = (panel.width() / 1200.0).min(panel.height() / 562.0).max(0.05);
-    let ox = panel.left() + (panel.width() - 1200.0 * scale) * 0.5;
-    let oy = panel.top() + (panel.height() - 562.0 * scale) * 0.5;
-    let rect = |x: f32, y: f32, w: f32, h: f32| {
-        Rect::from_min_size(
-            pos2(ox + x * scale, oy + (y - 58.0) * scale),
-            vec2(w * scale, h * scale),
-        )
-    };
-
-    let bg = Color32::from_rgb(16, 18, 23);
-
-    // Secondary pages expose all exported parameters, including those not drawn on the front panel.
-    if card.page > 0 {
-        ui.painter().rect_filled(panel, 7.0 * scale, bg);
-        let Some((section, first, end)) = ranges.get(card.page - 1).copied() else {
-            return (Vec::new(), None);
+    let (_, rows) = obct_grid(panel.width(), panel.height(), cx.m.u(1.0));
+    let cell = vec2(
+        panel.width() / page.columns as f32,
+        panel.height() / rows as f32,
+    );
+    let instance = module.instance_id;
+    let disabled = !matches!(plugins::state(channel_id, instance), Some(State::Live(_)));
+    let (mut changed, mut pressed) = (Vec::new(), None);
+    for (slot, &index) in page.params.iter().enumerate() {
+        let Some(param) = plugin.params.get(index) else {
+            continue;
         };
-        ui.painter().text(
-            pos2(panel.left() + 18.0 * scale, panel.top() + 14.0 * scale),
-            Align2::LEFT_TOP,
-            OBCT_SECTIONS.get(section).copied().unwrap_or("OBCT PARAMETERS"),
-            cx.m.font_id(FontSize::Pt10),
-            Color32::from_rgb(232, 163, 61),
-        );
-        ui.painter().line_segment(
-            [
-                pos2(panel.left() + 18.0 * scale, panel.top() + 34.0 * scale),
-                pos2(panel.right() - 18.0 * scale, panel.top() + 34.0 * scale),
-            ],
-            eframe::egui::Stroke::new(scale, Color32::from_rgb(48, 53, 64)),
-        );
-        let unit = cx.m.u(4.5);
-        let columns = ((panel.width() / unit).floor() as usize).max(1);
-        let cell_w = panel.width() / columns as f32;
-        let cell_h = unit.min((panel.height() - 42.0 * scale).max(1.0));
-        let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
-        let mut changed = Vec::new();
-        let mut pressed = None;
-        for (slot, index) in (first..end).enumerate() {
-            let Some(param) = plugin.params.get(index) else { continue; };
-            let module_index = index + 1;
-            let Some(value) = module.params.get_mut(module_index) else { continue; };
-            let x = panel.left() + (slot % columns) as f32 * cell_w;
-            let y = panel.top() + 42.0 * scale + (slot / columns) as f32 * cell_h;
-            let steps = match param.name.as_str() {
-                "Voice Mode" => Some(2),
-                "Filter Routing" => Some(1),
-                name if name.ends_with(" Table") => Some(9),
-                name if name.ends_with(" Warp Mode") => Some(6),
-                name if name.ends_with(" Unison") => Some(4),
-                name if name.ends_with(" Route") => Some(2),
-                name if name.ends_with(" Type") => Some(6),
-                name if name.ends_with(" Source") => Some(21),
-                name if name.ends_with(" Dest") => Some(25),
-                _ => None,
-            };
-            let control = Control {
-                label_font: FontSize::Pt8,
-                disabled,
-                steps,
-                ..Control::new(
-                    ui.id().with(("obct-parameter-page", channel_id, module.instance_id, param.id)),
-                    Rect::from_min_size(pos2(x, y), vec2(cell_w, cell_h)).shrink(2.0 * scale),
-                    &param.name,
-                    ink,
-                    param.default,
-                )
-            };
-            let display = |v: f32| {
-                plugins::param_text(channel_id, module.instance_id, module_index, v)
-                    .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
-            };
-            let response = widgets::knob(ui, cx, &control, value, display);
-            if response.changed() { changed.push(module_index as i32); }
-            if response.is_pointer_button_down_on() || response.changed() {
-                pressed = Some(module_index as i32);
-            }
-        }
-        return (changed, pressed);
-    }
-    // Keep an owned painter handle; unlike a borrowed Ui painter this does not
-    // prevent the parameter controls below from mutably borrowing `ui`.
-    let painter = ui.painter().clone();
-    let card_bg = Color32::from_rgb(28, 31, 39);
-    let border = Color32::from_rgb(48, 53, 64);
-    let accent = Color32::from_rgb(232, 163, 61);
-    let primary = Color32::from_rgb(226, 229, 236);
-    let muted = Color32::from_rgb(128, 135, 150);
-    painter.rect_filled(panel, 0.0, bg);
-    painter.rect_filled(rect(0.0, 0.0, 1200.0, 58.0), 0.0, Color32::from_rgb(24, 27, 34));
-    painter.rect_filled(rect(0.0, 58.0, 1200.0, 2.0), 0.0, accent);
-    painter.rect_filled(rect(24.0, 20.0, 6.0, 22.0), 0.0, accent);
-    painter.text(
-        pos2(ox + 40.0 * scale, oy + 22.0 * scale),
-        Align2::LEFT_TOP,
-        "WAVETABLE SYNTHESIZER",
-        cx.m.font_id(FontSize::Pt10),
-        muted,
-    );
-    painter.text(
-        pos2(ox + 1174.0 * scale, oy + 18.0 * scale),
-        Align2::RIGHT_TOP,
-        "INDIGENOUS ORCHESTRA'S - OBCT",
-        cx.m.font_id(FontSize::Pt10),
-        accent,
-    );
-
-    let draw_card = |x: f32, y: f32, w: f32, h: f32, title: &str| {
-        let r = rect(x, y, w, h);
-        painter.rect_filled(r, 7.0 * scale, border);
-        painter.rect_filled(r.shrink(1.0 * scale), 6.0 * scale, card_bg);
-        painter.text(
-            pos2(r.left() + 14.0 * scale, r.top() + 10.0 * scale),
-            Align2::LEFT_TOP,
-            title,
-            cx.m.font_id(FontSize::Pt10),
-            accent,
-        );
-        painter.line_segment(
-            [
-                pos2(r.left() + 14.0 * scale, r.top() + 28.0 * scale),
-                pos2(r.right() - 14.0 * scale, r.top() + 28.0 * scale),
-            ],
-            eframe::egui::Stroke::new(scale, border),
-        );
-    };
-
-    // Exact card geometry from OBCT's own panel renderer.
-    let margin = 18.0;
-    let gutter = 14.0;
-    let osc_w = (1200.0 - 2.0 * margin - 2.0 * gutter) / 3.0;
-    for n in 1..=3 {
-        let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
-        draw_card(x, 74.0, osc_w, 232.0, &format!("OSCILLATOR {n}"));
-    }
-    let filter_w = 392.0;
-    for n in 1..=2 {
-        draw_card(margin + (n as f32 - 1.0) * (filter_w + gutter), 320.0, filter_w, 130.0, &format!("FILTER {n}"));
-    }
-    let env_w = 352.0;
-    draw_card(margin + 2.0 * (filter_w + gutter), 320.0, env_w, 130.0, "ENV 1 - AMP");
-    draw_card(margin, 464.0, env_w, 130.0, "ENV 2");
-    draw_card(margin + env_w + gutter, 464.0, 440.0, 130.0, "MOD MATRIX");
-    draw_card(margin + env_w + gutter + 440.0 + gutter, 464.0, 344.0, 130.0, "DELAY + REVERB");
-
-    let disabled = !matches!(plugins::state(channel_id, module.instance_id), Some(State::Live(_)));
-    let mut changed = Vec::new();
-    let mut pressed = None;
-
-    // Three oscillator banks. The first row carries table/unison selectors, with
-    // the six principal controls below in the same order as OBCT's native panel.
-    for n in 1..=3 {
-        let x = margin + (n as f32 - 1.0) * (osc_w + gutter);
-        let col_w = (osc_w - 24.0) / 3.0;
-        // Show the live table, unison and warp choices; edit them on the oscillator page.
-        let mut chips = Vec::new();
-        for suffix in ["Table", "Unison", "Warp Mode"] {
-            let name = format!("Osc {n} {suffix}");
-            if let Some(index) = plugin.params.iter().position(|p| p.name == name) {
-                let value = module.params.get(index + 1).copied().unwrap_or(0.0);
-                let shown = plugins::param_text(channel_id, module.instance_id, index + 1, value)
-                    .unwrap_or_else(|| format!("{:.0}", value * 100.0));
-                chips.push(format!("{suffix}: {shown}"));
-            }
-        }
-        painter.text(
-            pos2(ox + (x + 14.0) * scale, oy + 54.0 * scale),
-            Align2::LEFT_TOP,
-            chips.join("   ·   "),
-            cx.m.font_id(FontSize::Pt8),
-            muted,
-        );
-        for (k, (suffix, label)) in [
-            ("Level", "LEVEL"),
-            ("Pos", "POS"),
-            ("Coarse", "COARSE"),
-            ("Fine", "FINE"),
-            ("Warp", "WARP"),
-            ("Detune", "DETUNE"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let cxp = x + 12.0 + col_w * (k % 3) as f32 + col_w * 0.5;
-            let yp = 74.0 + 66.0 + (k / 3) as f32 * 80.0;
-            add_obct_knob(
-                ui, cx, plugin, module, channel_id, ink, disabled,
-                rect(cxp - 48.0, yp, 96.0, 78.0),
-                &format!("Osc {n} {suffix}"), label, &mut changed, &mut pressed,
+        let module_index = index + 1;
+        let Some(value) = module.params.get_mut(module_index) else {
+            continue;
+        };
+        let min = panel.min
+            + vec2(
+                (slot % page.columns) as f32 * cell.x,
+                (slot / page.columns) as f32 * cell.y,
             );
+        let label = obct_label(&param.name);
+        let control = Control {
+            label_font: FontSize::Pt8,
+            disabled,
+            steps: obct_steps(&param.name),
+            ..Control::new(
+                ui.id().with(("obct", channel_id, instance, param.id)),
+                Rect::from_min_size(min, cell).shrink(0.1 * cx.m.u(1.0)),
+                &label,
+                ink,
+                param.default,
+            )
+        };
+        let display = |v: f32| {
+            plugins::param_text(channel_id, instance, module_index, v)
+                .unwrap_or_else(|| format!("{:.0}%", v * 100.0))
+        };
+        let response = widgets::knob(ui, cx, &control, value, display);
+        if response.changed() {
+            changed.push(module_index as i32);
+        }
+        if response.is_pointer_button_down_on() || response.changed() {
+            pressed = Some(module_index as i32);
         }
     }
-
-    // Two filters, including their type selectors and all four front-panel dials.
-    for n in 1..=2 {
-        let x = margin + (n as f32 - 1.0) * (filter_w + gutter);
-        let col_w = (filter_w - 24.0) / 4.0;
-        // Filter type is editable on the Filters parameter page; show its live choice here.
-        if let Some(index) = plugin.params.iter().position(|p| p.name == format!("Filter {n} Type")) {
-            let value = module.params.get(index + 1).copied().unwrap_or(0.0);
-            let shown = plugins::param_text(channel_id, module.instance_id, index + 1, value)
-                .unwrap_or_else(|| "TYPE".to_owned());
-            painter.text(
-                pos2(ox + (x + filter_w - 112.0) * scale, oy + 270.0 * scale),
-                Align2::RIGHT_TOP,
-                shown,
-                cx.m.font_id(FontSize::Pt8),
-                primary,
-            );
-        }
-        for (k, (suffix, label)) in [
-            ("Cutoff", "CUTOFF"),
-            ("Resonance", "RES"),
-            ("Drive", "DRIVE"),
-            ("Keytrack", "KEY"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_obct_knob(
-                ui, cx, plugin, module, channel_id, ink, disabled,
-                rect(x + 12.0 + k as f32 * col_w, 354.0, col_w, 82.0),
-                &format!("Filter {n} {suffix}"), label, &mut changed, &mut pressed,
-            );
-        }
-    }
-
-    // Amp and modulation envelopes.
-    for n in 1..=2 {
-        let x = if n == 1 { margin + 2.0 * (filter_w + gutter) } else { margin };
-        let col_w = (env_w - 24.0) / 4.0;
-        for (k, (suffix, label)) in [
-            ("Attack", "A"),
-            ("Decay", "D"),
-            ("Sustain", "S"),
-            ("Release", "R"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_obct_knob(
-                ui, cx, plugin, module, channel_id, ink, disabled,
-                rect(x + 12.0 + k as f32 * col_w, 388.0 + (n as f32 - 1.0) * 144.0, col_w, 82.0),
-                &format!("Env {n} {suffix}"), label, &mut changed, &mut pressed,
-            );
-        }
-    }
-
-    // Delay and reverb, matching the five dials in the native front panel.
-    let fx_x = margin + env_w + gutter + 440.0 + gutter;
-    let fx_w = (344.0 - 24.0) / 5.0;
-    for (k, (name, label)) in [
-        ("Delay Time", "TIME"),
-        ("Delay Feedback", "FDBK"),
-        ("Delay Mix", "DLY MIX"),
-        ("Reverb Size", "SIZE"),
-        ("Reverb Mix", "REV MIX"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        add_obct_knob(
-            ui, cx, plugin, module, channel_id, ink, disabled,
-            rect(fx_x + 12.0 + k as f32 * fx_w, 498.0, fx_w, 82.0),
-            name, label, &mut changed, &mut pressed,
-        );
-    }
-
-    // Modulation matrix: display each live route in the same panel region. The complete
-    // source/destination/amount parameter set remains reachable through the parameter pages.
-    let mod_x = margin + env_w + gutter;
-    let mut line = 0;
-    for slot in 1..=10 {
-        let source = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Source"));
-        let destination = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Dest"));
-        let amount = plugin.params.iter().position(|p| p.name == format!("Mod {slot} Amount"));
-        let (Some(s), Some(d), Some(a)) = (source, destination, amount) else { continue; };
-        let sv = module.params.get(s + 1).copied().unwrap_or(0.0);
-        let dv = module.params.get(d + 1).copied().unwrap_or(0.0);
-        let av = module.params.get(a + 1).copied().unwrap_or(0.0);
-        if sv <= 0.0001 || dv <= 0.0001 || av.abs() <= 0.0001 { continue; }
-        let y = oy + (500.0 - 58.0 + line as f32 * 18.0) * scale;
-        painter.text(
-            pos2(ox + (mod_x + 14.0) * scale, y),
-            Align2::LEFT_TOP,
-            format!("ROUTE {slot}"),
-            cx.m.font_id(FontSize::Pt8),
-            primary,
-        );
-        painter.text(
-            pos2(ox + (mod_x + 426.0) * scale, y),
-            Align2::RIGHT_TOP,
-            format!("{:.0}%", av * 100.0),
-            cx.m.font_id(FontSize::Pt8),
-            accent,
-        );
-        line += 1;
-        if line == 5 { break; }
-    }
-    if line == 0 {
-        painter.text(
-            pos2(ox + (mod_x + 14.0) * scale, oy + 442.0 * scale),
-            Align2::LEFT_TOP,
-            "NO ASSIGNMENTS",
-            cx.m.font_id(FontSize::Pt8),
-            muted,
-        );
-    }
-
     (changed, pressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(names: &[&str]) -> Vec<PluginParam> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| PluginParam {
+                id: i as u32,
+                name: (*name).to_owned(),
+                default: 0.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_parameter_lands_on_one_page_that_fits_the_grid() {
+        let params = params(&[
+            "Master Volume",
+            "Osc 1 Level",
+            "Osc 1 Position",
+            "Osc 1 Warp",
+            "Mod 1 Source",
+            "Mod 1 Dest",
+            "Mod 1 Amount",
+        ]);
+        let pages = obct_pages(&params, 5, 2);
+        assert!(pages.iter().all(|p| p.params.len() <= p.columns * 2));
+        let mut seen: Vec<usize> = pages.iter().flat_map(|p| p.params.clone()).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..params.len()).collect::<Vec<_>>());
+        assert_eq!(pages[0].section, 1);
+    }
+
+    #[test]
+    fn a_card_too_small_for_one_cell_still_has_a_grid() {
+        assert_eq!(obct_grid(1.0, 1.0, 40.0), (1, 1));
+        assert_eq!(obct_grid(676.0, 223.0, 40.0), (6, 2));
+    }
+
+    #[test]
+    fn captions_and_choice_counts() {
+        assert_eq!(obct_label("Osc 2 Warp Mode"), "Warp Mode");
+        assert_eq!(obct_label("Filter 1 Resonance"), "F1 Res");
+        assert_eq!(obct_label("Mod 10 Amount"), "10 Amount");
+        assert_eq!(obct_steps("Osc 1 Table"), Some(10));
+        assert_eq!(obct_steps("Mod 3 Dest"), Some(26));
+        assert_eq!(obct_steps("Osc 1 Level"), None);
+        assert_eq!(obct_section("Mod Wheel"), 0);
+    }
 }
