@@ -19,12 +19,19 @@ pub fn start(
     if descriptor.kind == Kind::Other {
         return Err("unsupported plugin kind".into());
     }
-    let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
-    let path = staged_path
-        .to_str()
-        .ok_or_else(|| "staged plugin path is not valid UTF-8".to_string())?;
+    // Linked plugins have no on-disk path. Send an explicit source marker so the worker
+    // resolves them from the APK's linked CLAP entry table instead of trying to stage an empty path.
+    let path = if super::builtin::find(descriptor.format.as_str(), &descriptor.id).is_some() {
+        format!("honeydew-builtin://{}/{}", descriptor.format.as_str(), descriptor.id)
+    } else {
+        let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
+        staged_path
+            .to_str()
+            .ok_or_else(|| "staged plugin path is not valid UTF-8".to_string())?
+            .to_owned()
+    };
     let session = WorkerSession::start(
-        path,
+        &path,
         &descriptor.id,
         descriptor.format.as_str(),
         sample_rate,
