@@ -674,13 +674,19 @@ fn a_huge_beat_offset_still_builds() {
 
 #[test]
 fn str1_stretch_mode_ratio_and_pitch_reach_the_pad() {
-    let mut song = kit(&["dc"]);
+    // A phase-vocoder stretch does not preserve a constant DC offset; the 441 Hz tone tests its rendered tail.
+    let mut song = kit(&["sine"]);
     hits(&mut song, [hit(0, 0)]);
     slots(&mut song)[0].file.stretch_ratio = 2.0;
-    // Mode 0: the ratio is ignored, the 4-beat sample ends at 4 beats.
-    assert_eq!(play(&song, 5 * BEAT)[4 * BEAT + 100], 0.0);
+    // Mode 0: the ratio is ignored, so the 1-second sample has ended.
+    let plain = play(&song, 2 * BEAT + 1000);
+    assert_eq!(energy(&plain[BEAT * 2..]), 0.0);
     slots(&mut song)[0].file.stretch_mode = 1;
-    assert!(play(&song, 5 * BEAT)[4 * BEAT + 100] > 0.4, "twice as long");
+    let stretched = play(&song, 2 * BEAT + 1000);
+    assert!(
+        energy(&stretched[BEAT * 2..]) > 1.0,
+        "the stretched sample remains audible after its original end"
+    );
 
     let mut song = kit(&["sine"]);
     hits(&mut song, [hit(0, 0)]);

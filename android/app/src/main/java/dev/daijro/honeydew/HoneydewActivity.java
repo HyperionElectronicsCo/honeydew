@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -20,6 +22,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.IBinder;
+import android.os.ParcelFileDescriptor;
+import android.os.RemoteException;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
@@ -61,12 +66,14 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onLeaving();
     private static native void onBack();
     private static native void onLibraryFolderPicked(String path, String error);
+    private static native void onPluginFolderPicked(String path, String error);
 
     private static final int OPEN_DOCUMENT = 1;
     private static final int OPEN_FOLDER = 2;
     private static final int RECORD_AUDIO = 3;
     private static final int LIBRARY_FOLDER = 4;
     private static final int READ_STORAGE = 5;
+    private static final int PLUGIN_FOLDER = 6;
     private long openLimit;
     private AudioFocusRequest focus;
     private volatile boolean quitting;
@@ -90,6 +97,7 @@ public final class HoneydewActivity extends NativeActivity {
         // Publish physical density before NativeActivity starts the Rust app thread.
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
+        HoneydewDiagnostics.log("INFO", "HoneydewActivity.onCreate");
         hideSystemBars();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup
@@ -98,6 +106,116 @@ public final class HoneydewActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, HoneydewActivity::onBack);
+        }
+    }
+
+    /**
+     * Starts the isolated plugin service, then transfers duplicated descriptors over its bound Binder interface.
+     * Android deliberately rejects file descriptors inside startService Intent extras.
+     */
+    public boolean startPluginWorker(
+            int controlFd, int inputFd, int outputFd,
+            String pluginPath, String pluginId, String pluginFormat, int sampleRate) {
+        HoneydewDiagnostics.log("INFO", "Requesting plugin worker: format=" + pluginFormat + ", id=" + pluginId
+                + ", path=" + pluginPath + ", sampleRate=" + sampleRate);
+        if (isFinishing() || isDestroyed() || pluginPath == null || pluginId == null
+                || pluginFormat == null || sampleRate <= 0) {
+            HoneydewDiagnostics.log("ERROR", "Plugin worker request rejected: invalid arguments or Activity state");
+            return false;
+        }
+
+        ParcelFileDescriptor control = null;
+        ParcelFileDescriptor input = null;
+        ParcelFileDescriptor output = null;
+        try {
+            control = ParcelFileDescriptor.fromFd(controlFd);
+            input = ParcelFileDescriptor.fromFd(inputFd);
+            output = ParcelFileDescriptor.fromFd(outputFd);
+
+            // Starting the service keeps its isolated process alive after this short-lived binding is released.
+            startService(new Intent(this, PluginWorkerService.class));
+            final ParcelFileDescriptor workerControl = control;
+            final ParcelFileDescriptor workerInput = input;
+            final ParcelFileDescriptor workerOutput = output;
+            final ServiceConnection connection = new ServiceConnection() {
+                private boolean unbound;
+
+                private void finishBinding() {
+                    if (unbound) return;
+                    unbound = true;
+                    try {
+                        unbindService(this);
+                    } catch (IllegalArgumentException ignored) {
+                        // The connection may already have been removed during Activity teardown.
+                    }
+                    closeDescriptor(workerControl);
+                    closeDescriptor(workerInput);
+                    closeDescriptor(workerOutput);
+                }
+
+                @Override
+                public void onServiceConnected(ComponentName name, IBinder binder) {
+                    try {
+                        IPluginWorker service = IPluginWorker.Stub.asInterface(binder);
+                        service.startWorker(workerControl, workerInput, workerOutput,
+                                pluginPath, pluginId, pluginFormat, sampleRate);
+                        HoneydewDiagnostics.log("INFO", "Plugin worker request delivered to isolated service: " + pluginId);
+                    } catch (RemoteException | RuntimeException error) {
+                        HoneydewDiagnostics.log("ERROR", "Could not deliver plugin worker request for " + pluginId, error);
+                    } finally {
+                        finishBinding();
+                    }
+                }
+
+                @Override
+                public void onServiceDisconnected(ComponentName name) {
+                    HoneydewDiagnostics.log("ERROR", "Plugin worker service disconnected before request delivery: " + pluginId);
+                    finishBinding();
+                }
+
+                @Override
+                public void onBindingDied(ComponentName name) {
+                    HoneydewDiagnostics.log("ERROR", "Plugin worker service binding died: " + pluginId);
+                    finishBinding();
+                }
+
+                @Override
+                public void onNullBinding(ComponentName name) {
+                    HoneydewDiagnostics.log("ERROR", "Plugin worker service returned a null binding: " + pluginId);
+                    finishBinding();
+                }
+            };
+            boolean bound = bindService(new Intent(this, PluginWorkerService.class), connection, BIND_AUTO_CREATE);
+            if (!bound) {
+                closeDescriptor(control);
+                closeDescriptor(input);
+                closeDescriptor(output);
+                HoneydewDiagnostics.log("ERROR", "Could not bind plugin worker service for " + pluginId);
+                return false;
+            }
+            // The ServiceConnection owns the duplicated descriptors until the Binder transaction completes.
+            control = null;
+            input = null;
+            output = null;
+            return true;
+        } catch (Exception | LinkageError error) {
+            HoneydewDiagnostics.log("ERROR", "Could not start plugin worker for " + pluginId, error);
+            android.util.Log.e("Honeydew", "Could not start plugin worker", error);
+            return false;
+        } finally {
+            closeDescriptor(control);
+            closeDescriptor(input);
+            closeDescriptor(output);
+        }
+    }
+
+    private static void closeDescriptor(ParcelFileDescriptor descriptor) {
+        if (descriptor != null) {
+            try {
+                descriptor.close();
+            } catch (IOException ignored) {
+                // Best-effort cleanup after descriptor ownership has been transferred or the request failed.
+            }
         }
     }
 
@@ -352,6 +470,17 @@ public final class HoneydewActivity extends NativeActivity {
         });
     }
 
+    // Select a plugin folder independently of the sound-library folder picker.
+    public void openPluginFolder() {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PLUGIN_FOLDER);
+            } catch (RuntimeException error) {
+                onPluginFolderPicked(null, String.valueOf(error.getMessage()));
+            }
+        });
+    }
+
     // A picked folder's path on the phone, from its document id in the system's storage provider ("primary:Music" is
     // the shared storage's Music, "1234-ABCD:Loops" an SD card's Loops); null for another provider's folder.
     private static String storagePath(Uri tree) {
@@ -559,6 +688,14 @@ public final class HoneydewActivity extends NativeActivity {
             if (tree == null) onLibraryFolderPicked(null, null);
             else if (path == null) onLibraryFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
             else onLibraryFolderPicked(path, null);
+            return;
+        }
+        if (request == PLUGIN_FOLDER) {
+            Uri tree = result == RESULT_OK && data != null ? data.getData() : null;
+            String path = tree == null ? null : storagePath(tree);
+            if (tree == null) onPluginFolderPicked(null, null);
+            else if (path == null) onPluginFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
+            else onPluginFolderPicked(path, null);
             return;
         }
         if (request != OPEN_DOCUMENT && request != OPEN_FOLDER) {

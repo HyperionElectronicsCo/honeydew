@@ -272,8 +272,8 @@ pub struct Settings {
     /// import without asking ([`crate::project_files::ProjectFiles::import_accepted`]).
     #[serde(rename = "importNoticeAccepted")]
     pub import_notice_accepted: bool,
-    /// The plugin folders the user added in SETTINGS (our own key), searched besides the standard ones
-    /// (`plugins::scan::default_folders`). Desktop only.
+    /// The plugin folders the user added in SETTINGS, searched recursively beside platform standard folders.
+    /// Android uses these paths for external-storage VST3, CLAP and HUPB Native plugins.
     #[serde(rename = "pluginFolders")]
     pub plugin_folders: Vec<String>,
     /// The shipped sound release (`sounds/release.txt`) the desktop's missing-sounds question, or Android's download
