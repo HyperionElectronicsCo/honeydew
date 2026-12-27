@@ -211,36 +211,49 @@ pub fn run(
             format.as_str()
         ));
     }
-    // Built-ins are linked into the APK and intentionally have no filesystem path.
-    // Resolve their stable format/id in this process so the worker owns the actual plugin instance.
-    let (library, descriptor) = if let Some(identity) = plugin_path.strip_prefix("honeydew-builtin://") {
-        let (source_format, source_id) = identity
-            .split_once('/')
-            .ok_or_else(|| "invalid linked built-in identity".to_string())?;
-        if source_format != format.as_str() || source_id != plugin_id {
-            return Err("linked built-in identity does not match worker request".into());
+    // Resolve and instantiate before the handshake. Report startup failures over the control
+    // socket so the host gets the real loader/activation error instead of a vague early-HUP.
+    let loaded = (|| -> Result<(std::sync::Arc<dyn os_host::Library>, os_host::Descriptor, os_host::SharedPlugin), String> {
+        let (library, descriptor) = if let Some(identity) = plugin_path.strip_prefix("honeydew-builtin://") {
+            let (source_format, source_id) = identity
+                .split_once('/')
+                .ok_or_else(|| "invalid linked built-in identity".to_string())?;
+            if source_format != format.as_str() || source_id != plugin_id {
+                return Err("linked built-in identity does not match worker request".into());
+            }
+            let builtin = super::builtin::find(source_format, source_id)
+                .ok_or_else(|| format!("linked built-in {source_id} is not present in this APK"))?;
+            (builtin.lib.clone(), builtin.desc.clone())
+        } else {
+            let library = scan::load_file(Path::new(plugin_path), format)?;
+            let descriptor = library
+                .plugins()
+                .iter()
+                .find(|descriptor| descriptor.id == plugin_id)
+                .cloned()
+                .ok_or_else(|| format!("plugin {plugin_id} is not in {}", plugin_path))?;
+            (library, descriptor)
+        };
+        let shared = library.clone().create(plugin_id)?;
+        {
+            let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
+            if !plugin.activate(sample_rate) {
+                return Err(format!("{} could not activate", descriptor.name));
+            }
         }
-        let builtin = super::builtin::find(source_format, source_id)
-            .ok_or_else(|| format!("linked built-in {source_id} is not present in this APK"))?;
-        (builtin.lib.clone(), builtin.desc.clone())
-    } else {
-        let library = scan::load_file(Path::new(plugin_path), format)?;
-        let descriptor = library
-            .plugins()
-            .iter()
-            .find(|descriptor| descriptor.id == plugin_id)
-            .cloned()
-            .ok_or_else(|| format!("plugin {plugin_id} is not in {}", plugin_path))?;
-        (library, descriptor)
+        Ok((library, descriptor, shared))
+    })();
+    let (library, descriptor, shared) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let message = error.as_bytes()[..error.len().min(super::ipc::MAX_CONTROL_BYTES)].to_vec();
+            if let Ok(frame) = ControlFrame::new(Opcode::Error, 1, 0, message) {
+                let _ = send_frame(control_fd, frame);
+            }
+            return Err(error);
+        }
     };
     let kind = descriptor.kind;
-    let shared = library.clone().create(plugin_id)?;
-    {
-        let mut plugin = shared.lock().map_err(|_| "plugin lock poisoned")?;
-        if !plugin.activate(sample_rate) {
-            return Err(format!("{} could not activate", descriptor.name));
-        }
-    }
 
     let mut left = [0.0_f32; MAX_AUDIO_FRAMES];
     let mut right = [0.0_f32; MAX_AUDIO_FRAMES];
