@@ -96,6 +96,9 @@ public final class PluginWorkerService extends Service {
 
         try {
             worker.execute(() -> {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+                } catch (Throwable ignored) {}
                 HoneydewDiagnostics.log("INFO", "Native worker entering plugin loader: " + id);
                 try {
                     int result = runWorker(controlFd, inputFd, outputFd, path, id, format, rate);
