@@ -418,9 +418,6 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Some(l) => parse(&l),
         None => {
             let code = status.and_then(|s| s.code()).map_or(0, |c| c as u32);
-                "Scanner crashed while loading: {}",
-                os_host::guard::describe(code)
-            );
             Scanned::failed(
                 Status::Crashed,
                 format!(
@@ -467,9 +464,6 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
-            "Plugin crashed while loading: {}",
-            os_host::guard::describe(c)
-        );
         Err(format!(
             "{}: crashed while loading ({})",
             path.display(),
