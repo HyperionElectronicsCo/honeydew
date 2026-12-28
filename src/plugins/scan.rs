@@ -375,7 +375,6 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            log::error!("Failed to start scanner: {}", e);
             return Scanned::failed(Status::Error, "the scanner did not start");
         }
     };
@@ -396,7 +395,6 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let _ = child.kill();
             let _ = child.wait();
-            log::error!("Scanner timed out while loading: {}", path.display());
             return Scanned::failed(
                 Status::Timeout,
                 format!("still loading after {} s", TIMEOUT.as_secs()),
@@ -420,7 +418,6 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Some(l) => parse(&l),
         None => {
             let code = status.and_then(|s| s.code()).map_or(0, |c| c as u32);
-            log::error!(
                 "Scanner crashed while loading: {}",
                 os_host::guard::describe(code)
             );
@@ -440,7 +437,6 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
 #[cfg(not(target_os = "android"))]
 fn parse(line: &str) -> Scanned {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-        log::error!("Failed to parse scanner output: {}", line);
         return Scanned::failed(Status::Error, "the scanner's answer was unreadable");
     };
     if v["ok"].as_bool() == Some(true) {
@@ -461,7 +457,7 @@ fn parse(line: &str) -> Scanned {
 }
 
 /// Loads plugin file `path` of `format` under the crash guard.
-fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
+pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
     let load = || -> Result<Arc<dyn Library>, String> {
         match format {
             Format::Clap => os_clap::Library::load(path).map(|l| l as Arc<dyn Library>),
@@ -471,7 +467,6 @@ fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
-        log::error!(
             "Plugin crashed while loading: {}",
             os_host::guard::describe(c)
         );
@@ -509,12 +504,10 @@ pub fn child_main(args: &[String]) -> ! {
                 out
             }
             Err(e) => {
-                log::error!("Failed to load plugin: {}", e);
                 serde_json::json!({ "ok": false, "error": e, "crashed": os_host::guard::tripped() })
             }
         },
         _ => {
-            log::error!("Invalid usage: {}", ARG);
             serde_json::json!({ "ok": false, "error": format!("usage: {ARG} clap|vst3|vst2 <path>") })
         }
     };
