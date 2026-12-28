@@ -397,7 +397,10 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
             let _ = child.kill();
             let _ = child.wait();
             log::error!("Scanner timed out while loading: {}", path.display());
-            return Scanned::failed(Status::Timeout, format!("still loading after {} s", TIMEOUT.as_secs()));
+            return Scanned::failed(
+                Status::Timeout,
+                format!("still loading after {} s", TIMEOUT.as_secs()),
+            );
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => None,
     };
@@ -417,7 +420,10 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Some(l) => parse(&l),
         None => {
             let code = status.and_then(|s| s.code()).map_or(0, |c| c as u32);
-            log::error!("Scanner crashed while loading: {}", os_host::guard::describe(code));
+            log::error!(
+                "Scanner crashed while loading: {}",
+                os_host::guard::describe(code)
+            );
             Scanned::failed(
                 Status::Crashed,
                 format!(
@@ -465,7 +471,10 @@ fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
-        log::error!("Plugin crashed while loading: {}", os_host::guard::describe(c));
+        log::error!(
+            "Plugin crashed while loading: {}",
+            os_host::guard::describe(c)
+        );
         Err(format!(
             "{}: crashed while loading ({})",
             path.display(),
