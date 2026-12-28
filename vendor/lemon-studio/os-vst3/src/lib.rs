@@ -149,6 +149,8 @@ pub const BUNDLE_ARCH: &str = if cfg!(target_os = "android") {
     "MacOS"
 } else if cfg!(windows) {
     if cfg!(target_arch = "aarch64") { "arm64-win" } else if cfg!(target_arch = "x86") { "x86-win" } else { "x86_64-win" }
+} else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+    "aarch64-android"
 } else if cfg!(target_arch = "aarch64") {
     "aarch64-linux"
 } else if cfg!(target_arch = "x86") {

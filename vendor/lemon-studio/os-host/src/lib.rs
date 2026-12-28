@@ -310,17 +310,60 @@ pub fn wake() {
 ///
 /// # Safety
 /// Loading runs the module's initialisers (see `libloading::Library::new`).
+#[cfg(target_os = "android")]
+fn stage_android_module(path: &Path) -> Result<std::path::PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut cache_dir = std::env::var_os("ANDROID_PLUGIN_CACHE")
+        .or_else(|| std::env::var_os("TMPDIR"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    cache_dir.push("honeydew-plugins");
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("failed to create plugin cache {}: {e}", cache_dir.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("plugin.so");
+    let staged = cache_dir.join(format!("{}-{}-{}", meta.len(), modified, file_name));
+    if !staged.exists() {
+        let tmp = cache_dir.join(format!(".tmp-{}-{}", std::process::id(), file_name));
+        std::fs::copy(path, &tmp)
+            .map_err(|e| format!("failed to stage {} to {}: {e}", path.display(), tmp.display()))?;
+        let mut perms = std::fs::metadata(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp, perms)
+            .map_err(|e| format!("chmod failed for {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &staged)
+            .map_err(|e| format!("failed to finalize staged plugin {}: {e}", staged.display()))?;
+    }
+    Ok(staged)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub unsafe fn load_module(path: &Path) -> Result<libloading::Library, String> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    let target_path = stage_android_module(path)?;
+    #[cfg(not(target_os = "android"))]
+    let target_path = path.to_path_buf();
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     let lib = {
         use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
-        /// `<dlfcn.h>`: glibc and musl, Apple's.
+        /// `<dlfcn.h>`: glibc, musl, Bionic (`0x1000`), and Apple (`0x80`).
         const RTLD_NODELETE: std::ffi::c_int = if cfg!(target_os = "macos") { 0x80 } else { 0x1000 };
-        unsafe { Library::open(Some(path), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE) }.map(libloading::Library::from)
+        unsafe { Library::open(Some(&target_path), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE) }.map(libloading::Library::from)
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let lib = unsafe { libloading::Library::new(path) };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android")))]
+    let lib = unsafe { libloading::Library::new(&target_path) };
     lib.map_err(|e| format!("{}: {e}", path.display()))
 }
 
