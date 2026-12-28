@@ -208,7 +208,9 @@ pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
         if !matches!(format.as_str(), "clap" | "clap-plugin") {
             return None;
         }
-        all().iter().find(|builtin| builtin.name.eq_ignore_ascii_case(&plugin.name))
+        all()
+            .iter()
+            .find(|builtin| builtin.name.eq_ignore_ascii_case(&plugin.name))
     })
 }
 

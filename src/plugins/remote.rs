@@ -22,7 +22,11 @@ pub fn start(
     // Linked plugins have no on-disk path. Send an explicit source marker so the worker
     // resolves them from the APK's linked CLAP entry table instead of trying to stage an empty path.
     let path = if super::builtin::find(descriptor.format.as_str(), &descriptor.id).is_some() {
-        format!("honeydew-builtin://{}/{}", descriptor.format.as_str(), descriptor.id)
+        format!(
+            "honeydew-builtin://{}/{}",
+            descriptor.format.as_str(),
+            descriptor.id
+        )
     } else {
         let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
         staged_path

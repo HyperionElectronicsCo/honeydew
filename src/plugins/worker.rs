@@ -246,7 +246,8 @@ pub fn run(
     let (library, descriptor, shared) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
-            let message = error.as_bytes()[..error.len().min(super::ipc::MAX_CONTROL_BYTES)].to_vec();
+            let message =
+                error.as_bytes()[..error.len().min(super::ipc::MAX_CONTROL_BYTES)].to_vec();
             if let Ok(frame) = ControlFrame::new(Opcode::Error, 1, 0, message) {
                 let _ = send_frame(control_fd, frame);
             }
