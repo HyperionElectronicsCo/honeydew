@@ -110,6 +110,12 @@ Also under SYNTH: Citrus, a six-operator FM synth; Lemon Drum Sampler, with 32 p
 
 **Windows plugins on Linux:** install [yabridge](https://github.com/robbert-vdh/yabridge) or [vstbridge](https://github.com/rations/vstbridge) with Wine. They put bridged copies in `~/.vst3/yabridge` and `~/.vst/yabridge`, which Honeydew already scans.
 
+**Linux plugins on Android (`linux-vst3-to-android`):** use [linux-vst3-to-android](https://github.com/HyperionElectronicsCo/linux-vst3-to-android) to package and run Linux `aarch64` VST3 and CLAP plugins on Android:
+
+- **Raw `.so` Auto-Bundling:** Pass any Linux `aarch64` `.so` plugin binary directly to wrap it into a proper `.vst3` or `.clap` bundle based on its exported symbols (`GetPluginFactory` / `clap_entry`).
+- **Recursive Transitive Dependency Bundler:** Automatically resolves and packages all transitive Termux runtime dependencies (`libglibc_shim.so`, `libiconv`, `libbz2.so.1`, `libfreetype`, `libfontconfig`, `libasound`, etc.) with `RPATH=$ORIGIN`.
+- **Termux APT & `.deb` Support:** Installable directly via the Hyperion Electronics Termux APT repository or from the `.deb` packages on GitHub Releases.
+
 **Notes:**
 
 - Native plugin UIs open on desktop platforms; on mobile or when a plugin lacks a custom UI, control it using the sliders on its rack card.
