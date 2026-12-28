@@ -313,7 +313,7 @@ unsafe extern "C" fn host_get_extension(_host: *const clap_host, id: *const c_ch
     if id == CLAP_EXT_PARAMS {
         return &HOST_PARAMS as *const clap_host_params as *const c_void;
     }
-    if id == CLAP_EXT_GUI {
+    if id == CLAP_EXT_GUI && !cfg!(target_os = "android") {
         return &HOST_GUI as *const clap_host_gui as *const c_void;
     }
     if id == CLAP_EXT_VOICE_INFO {
@@ -1231,6 +1231,9 @@ impl Plugin {
     pub fn open_editor(&mut self, parent: *mut c_void, scale: f32) -> Result<(u32, u32), String> {
         if !self.has_editor() {
             return Err(format!("{} has no editor", self.desc.name));
+        }
+        if cfg!(target_os = "android") {
+            return Err("native plugin editor windows are not supported on Android".into());
         }
         self.close_editor();
         self.editor_scale = if cfg!(target_os = "macos") && scale > 0.0 { scale } else { 1.0 };

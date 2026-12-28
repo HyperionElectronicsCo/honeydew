@@ -43,6 +43,14 @@ pub fn default_folders() -> Vec<PathBuf> {
             dirs.push(home.join(format).join("yabridge"));
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(plugin_dir) = std::env::var_os("ANDROID_PLUGIN_DIR") {
+            dirs.push(plugin_dir.into());
+        } else {
+            dirs.push(PathBuf::from("/storage/emulated/0/Honeydew/Plugins"));
+        }
+    }
     let mut seen = HashSet::new();
     dirs.retain(|d| seen.insert(path_key(d)));
     dirs
@@ -325,7 +333,7 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
 }
 
 /// Scans one file: a plugin this program cannot load (its file tells) is not tried at all; the others are loaded in a
-/// scanner process.
+/// scanner process on desktop, or directly in-process on Android.
 fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     if let Some(why) = (format == Format::Vst2)
         .then(|| os_vst2::unsupported(path))
@@ -333,10 +341,23 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     {
         return Scanned::failed(Status::Unsupported, why);
     }
+    #[cfg(target_os = "android")]
+    {
+        let _ = scanner;
+        return match load_file(path, format) {
+            Ok(lib) => {
+                let plugins: Vec<Record> = lib.plugins().iter().map(Record::of).collect();
+                Scanned::ok(plugins)
+            }
+            Err(e) => Scanned::failed(Status::Error, e),
+        };
+    }
+    #[cfg(not(target_os = "android"))]
     scan_in_child(scanner, path, format)
 }
 
 /// Scans file `path` in a scanner process, the program `scanner`.
+#[cfg(not(target_os = "android"))]
 fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
     let mut cmd = std::process::Command::new(scanner);
     cmd.arg(ARG)
@@ -353,7 +374,10 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return Scanned::failed(Status::Error, format!("the scanner did not start: {e}")),
+        Err(e) => {
+            log::error!("Failed to start scanner: {}", e);
+            return Scanned::failed(Status::Error, "the scanner did not start");
+        }
     };
     let (tx, rx) = mpsc::channel();
     if let Some(out) = child.stdout.take() {
@@ -372,10 +396,8 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Scanned::failed(
-                Status::Timeout,
-                format!("still loading after {} s", TIMEOUT.as_secs()),
-            );
+            log::error!("Scanner timed out while loading: {}", path.display());
+            return Scanned::failed(Status::Timeout, format!("still loading after {} s", TIMEOUT.as_secs()));
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => None,
     };
@@ -395,11 +417,13 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
         Some(l) => parse(&l),
         None => {
             let code = status.and_then(|s| s.code()).map_or(0, |c| c as u32);
+            log::error!("Scanner crashed while loading: {}", os_host::guard::describe(code));
             Scanned::failed(
                 Status::Crashed,
                 format!(
-                    "the scanner ended with {} while loading it",
-                    os_host::guard::describe(code)
+                    "the scanner ended with {} while loading ({})",
+                    os_host::guard::describe(code),
+                    path.display()
                 ),
             )
         }
@@ -407,8 +431,10 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
 }
 
 /// The outcome of a scanner's line.
+#[cfg(not(target_os = "android"))]
 fn parse(line: &str) -> Scanned {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        log::error!("Failed to parse scanner output: {}", line);
         return Scanned::failed(Status::Error, "the scanner's answer was unreadable");
     };
     if v["ok"].as_bool() == Some(true) {
@@ -429,7 +455,7 @@ fn parse(line: &str) -> Scanned {
 }
 
 /// Loads plugin file `path` of `format` under the crash guard.
-pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
+fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
     let load = || -> Result<Arc<dyn Library>, String> {
         match format {
             Format::Clap => os_clap::Library::load(path).map(|l| l as Arc<dyn Library>),
@@ -439,6 +465,7 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
         }
     };
     os_host::guard::catch(load).unwrap_or_else(|c| {
+        log::error!("Plugin crashed while loading: {}", os_host::guard::describe(c));
         Err(format!(
             "{}: crashed while loading ({})",
             path.display(),
@@ -473,10 +500,12 @@ pub fn child_main(args: &[String]) -> ! {
                 out
             }
             Err(e) => {
+                log::error!("Failed to load plugin: {}", e);
                 serde_json::json!({ "ok": false, "error": e, "crashed": os_host::guard::tripped() })
             }
         },
         _ => {
+            log::error!("Invalid usage: {}", ARG);
             serde_json::json!({ "ok": false, "error": format!("usage: {ARG} clap|vst3|vst2 <path>") })
         }
     };

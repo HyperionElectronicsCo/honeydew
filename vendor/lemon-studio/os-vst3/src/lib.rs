@@ -144,6 +144,8 @@ pub const BUNDLE_ARCH: &str = if cfg!(target_os = "macos") {
     "MacOS"
 } else if cfg!(windows) {
     if cfg!(target_arch = "aarch64") { "arm64-win" } else if cfg!(target_arch = "x86") { "x86-win" } else { "x86_64-win" }
+} else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+    "aarch64-android"
 } else if cfg!(target_arch = "aarch64") {
     "aarch64-linux"
 } else if cfg!(target_arch = "x86") {
@@ -968,6 +970,9 @@ impl Plugin {
     /// its size in pixels. `scale` is the parent's DPI factor, given to editors that support content scaling. On macOS editors measure in points and follow their window's backing scale themselves (no
     /// content scaling there), so their sizes are turned into pixels at `scale` here.
     pub fn open_editor(&mut self, parent: *mut c_void, scale: f32) -> Result<(u32, u32), String> {
+        if cfg!(target_os = "android") {
+            return Err("native VST3 editor windows are not supported on Android".into());
+        }
         if !self.can_edit {
             return Err(format!("{} has no editor", self.desc.name));
         }
