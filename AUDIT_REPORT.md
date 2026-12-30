@@ -1,62 +1,26 @@
-# Honeydew Android VST3/CLAP Bridge Audit Report
+# Android plugin bridge audit notes
 
-## VST3 Loader & Lifecycle (`vendor/lemon-studio/os-vst3/src/lib.rs`)
+This file supersedes the earlier speculative audit. The Android bridge is no longer absent: the current tree contains an AIDL interface, a bound worker service, a separate `:plugin_worker` process, a bounded control protocol, shared-memory audio rings, a remote plugin adapter, Android staging, linked built-in plugin resolution and Android ARM64 CI fixtures.
 
-### Audit and Fixes for Android Plugin Loading/Initialization Bugs
+## Verified implementation locations
 
-#### 1. Android 10+ W^X dlopen path issues or missing dlerror() logs
+- Service and descriptor handoff: `android/app/src/main/aidl/dev/daijro/honeydew/IPluginWorker.aidl`, `android/app/src/main/java/dev/daijro/honeydew/PluginWorkerService.java`, `HoneydewActivity.java`, `AndroidManifest.xml`.
+- Protocol and transport: `src/plugins/ipc.rs`, `android_transport.rs`, `worker_host.rs`, `worker.rs`, `remote.rs`.
+- Linked built-ins: `src/plugins/builtin.rs`; the worker resolves the `honeydew-builtin://` identity directly through the linked CLAP entry table.
+- Discovery and staging: `src/plugins/scan.rs`.
+- Generic Android editor: `src/ui/rack/plugin_card.rs`; Android worker plugins do not attach native desktop editor windows.
+- CI: `.github/workflows/ci.yml`; desktop plugin tests include `tests/plugins.rs` and built-in regressions include `tests/lemon_plugins.rs`.
 
-**Line 132**: The `PLATFORM_TYPE` constant is defined using `c"HWND"`, which is appropriate for Windows. However, for Android, the platform type should be `IPlugView` (or `IPlugWindow` if using a different platform type). This should be updated to reflect the correct platform type for Android.
+## Corrections to previous suggestions
 
-**Fix**:
-```rust
-const PLATFORM_TYPE: &std::ffi::CStr = if cfg!(windows) {
-    c"HWND"
-} else if cfg!(target_os = "macos") {
-    c"NSView"
-} else if cfg!(target_os = "android") {
-    c"IPlugView"
-} else {
-    c"X11EmbedWindowID"
-};
-```
+- Do not add another AIDL/service implementation: one already exists.
+- Do not describe the audio IPC as missing: the host uses shared-memory rings and a nonblocking socket notification. Binder is used for descriptor/control handoff, not per-block sample transfer.
+- Do not set a VST3 platform-type string to `IPlugView`. That is an interface name, not a generic Android native-window handle. Native VST3 editor embedding is not implemented on Android; use Honeydew's parameter bridge editor.
+- Do not assume `catch_unwind` catches native faults. The worker process is the native crash-containment boundary.
+- Do not claim desktop VST3 binaries are converted by renaming or patching their bundle. Android plugins must be built for ARM64/Bionic or ported from source.
 
-#### 2. ARM64 c_char (u8 vs i8) or dropped CString pointer lifetimes
+## Remaining high-priority gaps
 
-**Line 107**: The `is_vst3` function checks if a file extension is "vst3". This is correct, but ensure that the `Path` object is properly managed to avoid dangling pointers. However, since `Path` objects are managed by Rust's ownership system, this is generally not an issue.
+The current remote transport is stereo-only, reports no sidechain, and does not support dynamic CLAP audio ports. A missing instrument output block becomes silence; effects pass dry audio. Worker death is detected, but automatic restart/state recovery is not implemented. Scanning still loads candidate modules in the app process. Physical-device validation is still required for Citrus fresh-install playback, ANTiDotE/OBCT behavior, sample-rate negotiation, audio continuity, Binder descriptor handoff and Android API-level storage/linker behavior.
 
-**Fix**:
-No changes are needed for this line.
-
-#### 3. CLAP/VST3 init->activate->process ordering
-
-**Line 110**: The `find_bundles` function searches for VST3 bundles recursively. This is correct for finding plugins, but ensure that the order of initialization, activation, and processing is handled correctly in your plugin's code. This typically involves calling `init`, `activate`, and `process` in the correct sequence.
-
-**Fix**:
-No changes are needed for this line.
-
-#### 4. Desktop GUI calls failing on Android
-
-**Line 132**: The `PLATFORM_TYPE` constant is defined using `c"HWND"`, which is appropriate for Windows. However, for Android, the platform type should be `IPlugView` (or `IPlugWindow` if using a different platform type). This should be updated to reflect the correct platform type for Android.
-
-**Fix**:
-```rust
-const PLATFORM_TYPE: &std::ffi::CStr = if cfg!(windows) {
-    c"HWND"
-} else if cfg!(target_os = "macos") {
-    c"NSView"
-} else if cfg!(target_os = "android") {
-    c"IPlugView"
-} else {
-    c"X11EmbedWindowID"
-};
-```
-
-### Summary of Fixes
-
-1. **Line 132**: Update `PLATFORM_TYPE` to `IPlugView` for Android.
-2. **Line 107**: No changes needed for `is_vst3`.
-3. **Line 110**: No changes needed for `find_bundles`.
-4. **Line 132**: Update `PLATFORM_TYPE` to `IPlugView` for Android.
-
-These fixes should address the issues related to Android plugin loading and initialization.
+See [docs/ANDROID_PLUGIN_ACCEPTANCE.md](docs/ANDROID_PLUGIN_ACCEPTANCE.md) for the detailed test matrix and required vertical slice.
