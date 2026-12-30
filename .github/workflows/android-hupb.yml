@@ -1,9 +1,6 @@
 name: Honeydew HUPB Android ARM64
 
 on:
-  push:
-    branches:
-      - feature/hupb-android-plugin-bridge
   workflow_dispatch:
 
 permissions:
