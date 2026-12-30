@@ -1,16 +1,30 @@
-//! Plugins: Lemon Studio's own, built into the app on every platform ([`builtin`]), and third-party ones (VST3, VST2,
-//! CLAP) on the desktop: scanning, an instance per plugin module of the song, the engines' share of it, the plugins'
-//! own editors. Built on Lemon Studio's plugin hosts (`vendor/lemon-studio`).
+//! Plugins: Lemon Studio's own, built into the app on every platform ([`builtin`]), and third-party CLAP, VST3 and
+//! HUPB Native plugins on Android ARM64, plus CLAP/VST3/VST2 on desktop. All formats use Lemon Studio's shared engine.
 //!
-//! On the web and Android only the built-in plugins are hosted: a song's other plugin modules are kept as they are
-//! (their state saved back untouched) and play nothing.
+//! Android scans CLAP, Android-built VST3 bundles (`Contents/aarch64-android/`), and HUPB Native modules in-process.
+//! The VST3 host core is headless on Android: parameters use Honeydew rack controls; native editor windows are not attached.
+//!
+//! The web and iOS retain third-party plugin settings without hosting them.
 //!
 //! Windows plugins on Linux: yabridge and its fork vstbridge wrap them as native Linux VST2 and VST3 plugins in
 //! `~/.vst/yabridge` and `~/.vst3/yabridge`, which the default search folders include ([`scan::default_folders`]), so
 //! they load like any Linux plugin.
 
+pub mod bridge;
+#[cfg(target_os = "android")]
+#[rustfmt::skip]
+mod native;
+#[cfg(target_os = "android")]
+pub mod android_transport;
 pub mod builtin;
 mod engine;
+pub mod ipc;
+#[cfg(target_os = "android")]
+mod remote;
+#[cfg(target_os = "android")]
+pub mod worker;
+#[cfg(target_os = "android")]
+pub mod worker_host;
 pub(crate) use engine::{begin_callback, lock_stats};
 mod host;
 #[cfg(plugin_host)]
@@ -58,7 +72,7 @@ pub struct Available {
     pub uid: String,
     pub name: String,
     pub vendor: String,
-    /// "CLAP", "VST3" or "VST2".
+    /// "CLAP", "VST3", "VST2" or "Native".
     pub format: &'static str,
     pub kind: PluginKind,
 }

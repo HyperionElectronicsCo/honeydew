@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build one APK for 64-bit and 32-bit ARM with the bundled sounds. Release signing uses environment variables, never checked-in keys.
+# Build Android ARM APKs with the bundled sounds. Release signing uses environment variables, never checked-in keys.
+# --arm64-only targets arm64-v8a only; default remains 64-bit and 32-bit ARM for existing releases.
 # --base leaves the sounds out (-base.apk): the app downloads them from the sound library's release (#66).
 set -eu
 cd "$(dirname "$0")/.."
@@ -7,11 +8,13 @@ cd "$(dirname "$0")/.."
 variant=debug
 task=assembleDebug
 base=
+arm64_only=no
 for arg in "$@"; do
     case $arg in
         --release) variant=release; task=assembleRelease ;;
         --base) base=-base ;;
-        *) echo "usage: tools/android-dist.sh [--release] [--base]" >&2; exit 2 ;;
+        --arm64-only) arm64_only=yes ;;
+        *) echo "usage: tools/android-dist.sh [--release] [--base] [--arm64-only]" >&2; exit 2 ;;
     esac
 done
 if [ "$variant" = release ]; then
@@ -37,6 +40,13 @@ export HONEYDEW_ANDROID_BUILD_DIR=$CARGO_TARGET_DIR/android
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 mkdir -p "$HONEYDEW_ANDROID_BUILD_DIR/assets" "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs"
 rm -rf "$HONEYDEW_ANDROID_BUILD_DIR/assets/content"
+if [ "$arm64_only" = yes ]; then
+    export HONEYDEW_ANDROID_ABIS=arm64-v8a
+    abi_suffix=arm64
+else
+    export HONEYDEW_ANDROID_ABIS=arm64-v8a,armeabi-v7a
+    abi_suffix=arm
+fi
 export HONEYDEW_ANDROID_BASE=$base
 if [ -z "$base" ]; then
     cat sounds/honeydew-sounds.zip.[0-9][0-9][0-9] > "$HONEYDEW_ANDROID_BUILD_DIR/sounds.zip"
@@ -45,7 +55,11 @@ if [ -z "$base" ]; then
     rm "$HONEYDEW_ANDROID_BUILD_DIR/sounds.zip"
 fi
 # signalsmith-stretch's C++ links libc++_shared.so, which the APK has to ship beside libhoneydew.so.
-cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+if [ "$arm64_only" = yes ]; then
+    cargo ndk -t arm64-v8a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+else
+    cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+fi
 debug_keystore=$PWD/android/debug.keystore
 if [ "$variant" = debug ] && [ ! -f "$debug_keystore" ]; then
     # Keep the existing signing identity when moving it out of disposable build output.
@@ -64,7 +78,7 @@ android/gradlew -p android --no-daemon "$task"
 apk=$HONEYDEW_ANDROID_BUILD_DIR/outputs/apk/$variant/app-$variant.apk
 "$sdk_tools/apksigner" verify "$apk"
 "$sdk_tools/zipalign" -c -P 16 4 "$apk"
-python3 - "$apk" "$base" <<'PY'
+python3 - "$apk" "$base" "$HONEYDEW_ANDROID_ABIS" <<'PY'
 import base64
 import hashlib
 import json
@@ -72,7 +86,7 @@ import sys
 import zipfile
 
 with zipfile.ZipFile(sys.argv[1]) as apk:
-    for abi in ('arm64-v8a', 'armeabi-v7a'):
+    for abi in sys.argv[3].split(','):
         for lib in ('libhoneydew.so', 'libc++_shared.so'):
             assert apk.getinfo(f'lib/{abi}/{lib}').compress_type == zipfile.ZIP_STORED, abi + '/' + lib
     if sys.argv[2]:
@@ -94,6 +108,6 @@ PY
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 suffix=
 [ "$variant" = release ] || suffix=-debug
-out=$CARGO_TARGET_DIR/honeydew-android-$version-arm$base$suffix.apk
+out=$CARGO_TARGET_DIR/honeydew-android-$version-$abi_suffix$base$suffix.apk
 cp "$apk" "$out"
 echo "wrote $out"

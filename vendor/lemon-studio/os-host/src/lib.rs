@@ -310,37 +310,48 @@ pub fn wake() {
 ///
 /// # Safety
 /// Loading runs the module's initialisers (see `libloading::Library::new`).
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg(target_os = "android")]
-fn stage_android_so(path: &Path) -> Result<std::path::PathBuf, String> {
+fn stage_android_module(path: &Path) -> Result<std::path::PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
-    let base = std::env::var_os("ANDROID_PLUGIN_CACHE")
+    let mut cache_dir = std::env::var_os("ANDROID_PLUGIN_CACHE")
+        .or_else(|| std::env::var_os("TMPDIR"))
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("honeydew_plugins"));
-    std::fs::create_dir_all(&base)
-        .map_err(|e| format!("failed to create plugin cache {}: {e}", base.display()))?;
-    let md = std::fs::metadata(path)
-        .map_err(|e| format!("{}: metadata failed ({e})", path.display()))?;
-    let mtime = md.modified()
+        .unwrap_or_else(std::env::temp_dir);
+    cache_dir.push("honeydew-plugins");
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("failed to create plugin cache {}: {e}", cache_dir.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let modified = meta
+        .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("plugin.so");
-    let staged = base.join(format!("{}_{}_{}", mtime, md.len(), stem));
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("plugin.so");
+    let staged = cache_dir.join(format!("{}-{}-{}", meta.len(), modified, file_name));
     if !staged.exists() {
-        let tmp = base.join(format!(".tmp_{}_{}", std::process::id(), stem));
+        let tmp = cache_dir.join(format!(".tmp-{}-{}", std::process::id(), file_name));
         std::fs::copy(path, &tmp)
             .map_err(|e| format!("failed to stage {} to {}: {e}", path.display(), tmp.display()))?;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        let mut perms = std::fs::metadata(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp, perms)
+            .map_err(|e| format!("chmod failed for {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &staged)
             .map_err(|e| format!("failed to finalize staged plugin {}: {e}", staged.display()))?;
     }
     Ok(staged)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub unsafe fn load_module(path: &Path) -> Result<libloading::Library, String> {
     #[cfg(target_os = "android")]
-    let target_path = stage_android_so(path)?;
+    let target_path = stage_android_module(path)?;
     #[cfg(not(target_os = "android"))]
     let target_path = path.to_path_buf();
 

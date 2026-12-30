@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Back goes to the activity's back callback from Android 13 up, not only from 16 (#72). -->
     <application
+        android:name="dev.daijro.honeydew.HoneydewApplication"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:enableOnBackInvokedCallback="true"
@@ -33,6 +34,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Native plugins execute in a separate app-UID process; crashes do not take down the UI/audio process. -->
+        <service
+            android:name="dev.daijro.honeydew.PluginWorkerService"
+            android:process=":plugin_worker"
+            android:exported="false" />
         <!-- The user folder in the system Files app and every app's document picker (HoneydewDocuments). -->
         <provider
             android:name="dev.daijro.honeydew.HoneydewDocuments"

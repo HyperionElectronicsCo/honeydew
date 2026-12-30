@@ -135,12 +135,17 @@ const PLATFORM_TYPE: &std::ffi::CStr = if cfg!(windows) {
     c"HWND"
 } else if cfg!(target_os = "macos") {
     c"NSView"
+} else if cfg!(target_os = "android") {
+    // No Android IPlugView backend yet: the host uses generic parameter controls instead.
+    c"HUPB-Android-Parameter-UI"
 } else {
     c"X11EmbedWindowID"
 };
 
 /// The bundle folder holding this platform's module: `Contents/<architecture>-<platform>`, `MacOS` on macOS.
-pub const BUNDLE_ARCH: &str = if cfg!(target_os = "macos") {
+pub const BUNDLE_ARCH: &str = if cfg!(target_os = "android") {
+    "aarch64-android"
+} else if cfg!(target_os = "macos") {
     "MacOS"
 } else if cfg!(windows) {
     if cfg!(target_arch = "aarch64") { "arm64-win" } else if cfg!(target_arch = "x86") { "x86-win" } else { "x86_64-win" }

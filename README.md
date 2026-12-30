@@ -83,7 +83,7 @@ On the desktop and Android, SONGS → Import → Import folder copies a whole fo
 
 ## Plugins
 
-The desktop app can use VST3, VST2 and CLAP plugins as instruments and effects.
+Honeydew supports VST3, VST2, and CLAP instruments and effects across desktop and mobile platforms via its built-in VST/CLAP bridge.
 
 <p align="center"><img src="assets/screenshots/12-plugins.webp" width="100%" alt="Dragonfly Hall Reverb's own window over Honeydew, with Surge XT and Dragonfly Hall Reverb loaded as plugin modules in the rack"></p>
 
@@ -110,10 +110,16 @@ Also under SYNTH: Citrus, a six-operator FM synth; Lemon Drum Sampler, with 32 p
 
 **Windows plugins on Linux:** install [yabridge](https://github.com/robbert-vdh/yabridge) or [vstbridge](https://github.com/rations/vstbridge) with Wine. They put bridged copies in `~/.vst3/yabridge` and `~/.vst/yabridge`, which Honeydew already scans.
 
+**Linux plugins on Android (`linux-vst3-to-android`):** use [linux-vst3-to-android](https://github.com/HyperionElectronicsCo/linux-vst3-to-android) to package and run Linux `aarch64` VST3 and CLAP plugins on Android:
+
+- **Raw `.so` Auto-Bundling:** Pass any Linux `aarch64` `.so` plugin binary directly to wrap it into a proper `.vst3` or `.clap` bundle based on its exported symbols (`GetPluginFactory` / `clap_entry`).
+- **Recursive Transitive Dependency Bundler:** Automatically resolves and packages all transitive Termux runtime dependencies (`libglibc_shim.so`, `libiconv`, `libbz2.so.1`, `libfreetype`, `libfontconfig`, `libasound`, etc.) with `RPATH=$ORIGIN`.
+- **Termux APT & `.deb` Support:** Installable directly via the Hyperion Electronics Termux APT repository or from the `.deb` packages on GitHub Releases.
+
 **Notes:**
 
-- External plugin editor windows open on Linux, Windows and macOS. If a plugin cannot create its native editor, use the sliders on the plugin's card.
-- FL Studio Mobile will still opens projects that use plugins, just without the plugins. The web and Android versions keep other plugins' settings but don't play them.
+- Native plugin UIs open on desktop platforms; on mobile or when a plugin lacks a custom UI, control it using the sliders on its rack card.
+- FL Studio Mobile opens projects containing plugins, though it skips the plugins themselves.
 - Opening an FLP loads its plugins if you have them installed, and saving as FLP writes them back.
 
 ### Local music-assistant control (experimental)

@@ -224,7 +224,7 @@ pub enum PluginAction {
 
 /// The plugin rows, before `Advanced:`, where plugins are hosted ([`SettingsTab::plugins`]).
 const PLUGIN_ROWS: [Row; 4] = [
-    row("Plugins (VST3, VST2, CLAP):", Kind::Header),
+    row("Third-party plugins:", Kind::Header),
     row("Plugin folders", Kind::PluginFolders),
     row("Plugins", Kind::PluginScan),
     row("Forget my plugin folders", Kind::ForgetPluginFolders),
@@ -447,7 +447,7 @@ pub struct SettingsTab {
     install_sounds: bool,
     /// A plugin row's tap, until [`Self::take_plugin_action`].
     plugin_action: Option<PluginAction>,
-    /// The plugin rows show: the app hosts plugins (the desktop). The caller sets it.
+    /// The plugin rows show: the app hosts plugins (Android and desktop). The caller sets it.
     pub plugins: bool,
     /// `Screen orientation:` shows: the app can lock the screen's orientation (Android). The caller sets it.
     pub orientation: bool,
@@ -1128,9 +1128,14 @@ impl SettingsTab {
                 self.sound_library_tap |= light_button(ui, button_rect, button, true);
             }
             Kind::PluginFolders => {
-                let folders = match s.plugin_folders.len() {
-                    0 => "The standard folders, and yabridge's".to_owned(),
-                    _ => format!("Also: {}", s.plugin_folders.join("; ")),
+                let folders = if cfg!(target_os = "android") && self.library == Some(false) {
+                    "Needs All files access".to_owned()
+                } else {
+                    match s.plugin_folders.len() {
+                        0 if cfg!(target_os = "android") => "App folders; add external".to_owned(),
+                        0 => "The standard folders, and yabridge's".to_owned(),
+                        _ => format!("Also: {}", s.plugin_folders.join("; ")),
+                    }
                 };
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
                 shrink(
@@ -1142,7 +1147,12 @@ impl SettingsTab {
                     size,
                     text,
                 );
-                if light_button(ui, button_rect, "Add folder", true) {
+                let add_label = if cfg!(target_os = "android") && self.library == Some(false) {
+                    "Allow access"
+                } else {
+                    "Add folder"
+                };
+                if light_button(ui, button_rect, add_label, true) {
                     self.plugin_action = Some(PluginAction::AddFolder);
                 }
             }
