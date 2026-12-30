@@ -351,8 +351,8 @@ pub fn instantiate(channel_id: i32, instance_id: i32, uid: &str) -> Result<Modul
         let entry = (host.entries.iter())
             .find(|e| e.desc.uid() == uid)
             .ok_or_else(|| format!("{uid} is not installed"))?;
-        let (desc, file) = (entry.desc.clone(), entry.file.clone());
-        let plugin = start_instance(&file, &desc, None, host.rate_or_start())?;
+        let (desc, file, builtin) = (entry.desc.clone(), entry.file.clone(), entry.builtin);
+        let plugin = start_instance(&file, &desc, builtin, None, host.rate_or_start())?;
         let (ids, infos, values) = param_list(&plugin);
         let state = plugin
             .lock()
@@ -410,12 +410,13 @@ pub fn add(rack: &mut Rack, channel_id: i32, uid: &str, index: usize) -> Result<
 fn start_instance(
     file: &FileLib,
     desc: &Descriptor,
+    builtin: bool,
     state: Option<&[u8]>,
     rate: u32,
 ) -> Result<SharedPlugin, String> {
     window::catch_x_errors();
     #[cfg(target_os = "android")]
-    if matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
+    if !builtin && matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
         return super::remote::start(desc, state, rate);
     }
     let lib = file.get()?;
@@ -548,7 +549,7 @@ impl Host {
             }
         };
         let entry = self.find(plugin_ref).ok_or_else(missing)?;
-        let (desc, file) = (entry.desc.clone(), entry.file.clone());
+        let (desc, file, builtin) = (entry.desc.clone(), entry.file.clone(), entry.builtin);
         // A copy of a running module starts from that instance's state now.
         let copied = |h: &&Hosted| {
             !h.origin.is_empty() && Arc::ptr_eq(&h.origin, &plugin_ref.state) && h.name == desc.name
@@ -556,7 +557,7 @@ impl Host {
         let source = self.live.values().find(copied);
         let now = source.and_then(|h| h.plugin.lock().ok()?.save_state());
         let state = now.as_deref().unwrap_or(&plugin_ref.state);
-        let plugin = start_instance(&file, &desc, Some(state), self.rate_or_start())?;
+        let plugin = start_instance(&file, &desc, builtin, Some(state), self.rate_or_start())?;
         let (ids, _, values) = param_list(&plugin);
         let saved = saved_params(module);
         let shared = Arc::new(ParamShared::new(&values));
@@ -1135,7 +1136,7 @@ fn engine_instance(
         let live_state = (host.live.get(&key)).and_then(|h| h.plugin.lock().ok()?.save_state());
         let state = live_state.as_deref().unwrap_or(&plugin_ref.state);
         let entry = host.find(plugin_ref)?;
-        let plugin = start_instance(&entry.file, &entry.desc, Some(state), rate).ok()?;
+        let plugin = start_instance(&entry.file, &entry.desc, entry.builtin, Some(state), rate).ok()?;
         let (ids, _, values) = param_list(&plugin);
         let shared = Arc::new(ParamShared::new(&values));
         if let Ok(mut p) = plugin.lock() {
