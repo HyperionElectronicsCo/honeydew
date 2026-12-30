@@ -98,6 +98,11 @@ public final class HoneydewActivity extends NativeActivity {
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
         HoneydewDiagnostics.log("INFO", "HoneydewActivity.onCreate");
+        try {
+            android.system.Os.setenv("ANDROID_PLUGIN_CACHE", getCodeCacheDir().getAbsolutePath(), true);
+            android.system.Os.setenv("ANDROID_PLUGIN_DIR", "/storage/emulated/0/Honeydew/Plugins", true);
+        } catch (Exception ignored) {}
+
         hideSystemBars();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup

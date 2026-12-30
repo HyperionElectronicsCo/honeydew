@@ -53,6 +53,14 @@ pub fn default_folders() -> Vec<PathBuf> {
     let mut dirs = os_vst3::standard_dirs();
     #[cfg(target_os = "android")]
     let mut dirs = Vec::new();
+    #[cfg(target_os = "android")]
+    {
+        if let Some(plugin_dir) = std::env::var_os("ANDROID_PLUGIN_DIR") {
+            dirs.push(plugin_dir.into());
+        } else {
+            dirs.push(PathBuf::from("/storage/emulated/0/Honeydew/Plugins"));
+        }
+    }
     dirs.extend(os_clap::standard_dirs());
     #[cfg(not(target_os = "android"))]
     dirs.extend(os_vst2::standard_dirs());
