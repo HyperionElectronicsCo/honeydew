@@ -1,12 +1,12 @@
 name: Android ARM64 CI
 
 on:
-  # Run once when a PR is opened; subsequent branch updates use the push trigger.
+  # Validate every PR update and the default branch. The former feature branch was merged into main.
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize, ready_for_review]
   push:
     branches:
-      - feature/hupb-android-plugin-bridge
+      - main
   # Manual runs remain available for diagnostics and release-candidate checks.
   workflow_dispatch:
 
