@@ -2,7 +2,8 @@
 //! HUPB Native plugins on Android ARM64, plus CLAP/VST3/VST2 on desktop. All formats use Lemon Studio's shared engine.
 //!
 //! Android scans CLAP, Android-built VST3 bundles (`Contents/aarch64-android/`), and HUPB Native modules in-process.
-//! The VST3 host core is headless on Android: parameters use Honeydew rack controls; native editor windows are not attached.
+//! External plugin editor windows remain headless on Android; linked Lemon CLAP plugins use a separate UI-only linked
+//! instance with the shared `os-plugkit::embed` renderer/input surface, while audio processing stays in the isolated worker.
 //!
 //! The web and iOS retain third-party plugin settings without hosting them.
 //!
