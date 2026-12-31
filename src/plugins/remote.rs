@@ -81,7 +81,6 @@ struct RemotePlugin {
     last_good_output: Vec<f32>,
     last_good_frames: usize,
     consecutive_underruns: u32,
-    underruns: u64,
     next_output_sequence: u64,
     sample_rate: u32,
     stopped: bool,
@@ -109,7 +108,6 @@ impl RemotePlugin {
             last_good_output: vec![0.0; MAX_AUDIO_SAMPLES],
             last_good_frames: 0,
             consecutive_underruns: 0,
-            underruns: 0,
             next_output_sequence: 0,
             sample_rate,
             stopped: false,
@@ -190,7 +188,6 @@ impl RemotePlugin {
         if rendered {
             return;
         }
-        self.underruns = self.underruns.saturating_add(1);
         self.consecutive_underruns = self.consecutive_underruns.saturating_add(1);
         if !effect {
             if self.last_good_frames == frames && self.consecutive_underruns <= 2 {
