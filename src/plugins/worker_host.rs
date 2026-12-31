@@ -297,10 +297,11 @@ impl WorkerSession {
         if state.len() > MAX_CONTROL_BYTES {
             return Err(format!("plugin state exceeds {MAX_CONTROL_BYTES} bytes"));
         }
-        let request_id = self.request_id.fetch_add(1, Ordering::Relaxed);
+        // Request id zero marks a one-way editor state update; the worker deliberately
+        // sends no response, so repeated knob drags cannot fill the control socket.
         let frame = ControlFrame::new(
             Opcode::RestoreState,
-            request_id,
+            0,
             self.next_sequence,
             state.to_vec(),
         )
