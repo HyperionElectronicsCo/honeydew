@@ -95,7 +95,12 @@ fn handle_control(fd: i32, bytes: &[u8], plugin: &mut dyn Plugin) -> io::Result<
             }
         }
         Opcode::RestoreState => {
-            if plugin.load_state(&frame.payload) {
+            // Request id zero is a one-way state sync from a linked native editor in the
+            // UI process. Don't enqueue a reply for every drag frame; regular project
+            // restore requests use nonzero ids and retain their acknowledgement.
+            if frame.header.request_id == 0 {
+                let _ = plugin.load_state(&frame.payload);
+            } else if plugin.load_state(&frame.payload) {
                 reply(fd, &frame, Opcode::RestoreState, Vec::new())?;
             } else {
                 reply(fd, &frame, Opcode::Error, b"plugin rejected state".to_vec())?;
