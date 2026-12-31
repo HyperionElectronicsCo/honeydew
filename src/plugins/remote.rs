@@ -52,7 +52,20 @@ pub fn start(
     if metadata.kind != expected_kind {
         return Err("worker plugin kind does not match the scanned descriptor".into());
     }
-    let mut plugin = RemotePlugin::new(descriptor.clone(), session, metadata, sample_rate);
+    // Linked Lemon plugins expose their real custom editor through os-plugkit's embedded
+    // surface. Keep a UI-only instance in the app process; audio and DSP remain in the
+    // isolated worker. External Android CLAP/VST3 binaries still use their worker-only path.
+    let editor = super::builtin::find(descriptor.format.as_str(), &descriptor.id)
+        .and_then(|builtin| builtin.lib.clone().create(&builtin.desc.id).ok());
+    if let Some(editor) = &editor
+        && let Ok(mut instance) = editor.lock()
+    {
+        if let Some(state) = state.filter(|state| !state.is_empty()) {
+            let _ = instance.load_state(state);
+        }
+        let _ = instance.activate(sample_rate);
+    }
+    let mut plugin = RemotePlugin::new(descriptor.clone(), session, metadata, sample_rate, editor);
     if let Some(state) = state.filter(|state| !state.is_empty())
         && !plugin.load_state(state)
     {
@@ -84,6 +97,12 @@ struct RemotePlugin {
     next_output_sequence: u64,
     sample_rate: u32,
     stopped: bool,
+    /// UI-only linked plugin instance for the native embedded editor; never processes audio.
+    editor: Option<SharedPlugin>,
+    /// Param gestures and values made by the editor, consumed by the app thread.
+    editor_events: Vec<os_host::ParamEvent>,
+    /// Last custom editor state queued to the isolated audio instance.
+    editor_state: Vec<u8>,
 }
 
 impl RemotePlugin {
@@ -92,6 +111,7 @@ impl RemotePlugin {
         session: WorkerSession,
         metadata: WorkerPluginInfo,
         sample_rate: u32,
+        editor: Option<SharedPlugin>,
     ) -> Self {
         let values = metadata
             .params
@@ -111,6 +131,9 @@ impl RemotePlugin {
             next_output_sequence: 0,
             sample_rate,
             stopped: false,
+            editor,
+            editor_events: Vec::with_capacity(64),
+            editor_state: Vec::new(),
         }
     }
 
@@ -120,6 +143,11 @@ impl RemotePlugin {
         };
         if self.session.set_parameter(info.id, value) {
             self.values.insert(info.id, value);
+            if let Some(editor) = &self.editor
+                && let Ok(mut instance) = editor.try_lock()
+            {
+                let _ = instance.set_param(info.id, value);
+            }
         }
     }
 
@@ -263,32 +291,80 @@ impl Plugin for RemotePlugin {
         if !self.session.is_alive() {
             self.stopped = true;
         }
+        let mut events = Vec::new();
+        let mut state = None;
+        if let Some(editor) = &self.editor
+            && let Ok(mut instance) = editor.try_lock()
+        {
+            instance.idle();
+            events = instance.take_param_events();
+            state = instance.save_state();
+        }
+        for event in &events {
+            if let os_host::ParamEvent::Value(id, value) = event
+                && self.session.set_parameter(*id, *value)
+            {
+                self.values.insert(*id, *value);
+            }
+        }
+        self.editor_events.extend(events);
+        if let Some(state) = state.filter(|state| *state != self.editor_state)
+            && self.session.restore_state_async(&state).is_ok()
+        {
+            self.editor_state = state;
+        }
     }
 
     fn has_editor(&self) -> bool {
-        false
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.lock().is_ok_and(|instance| instance.has_editor())
+        })
     }
 
     fn editor_open(&self) -> bool {
-        false
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.lock().is_ok_and(|instance| instance.editor_open())
+        })
     }
 
-    fn open_editor(&mut self, _parent: *mut c_void, _scale: f32) -> Result<(u32, u32), String> {
-        Err("Android worker-hosted plugins do not expose native editor windows".into())
+    fn open_editor(&mut self, parent: *mut c_void, scale: f32) -> Result<(u32, u32), String> {
+        let editor = self.editor.as_ref().ok_or_else(|| {
+            "Android worker-hosted external plugins do not expose native editor windows".to_string()
+        })?;
+        editor
+            .lock()
+            .map_err(|_| "linked editor lock poisoned".to_string())?
+            .open_editor(parent, scale)
     }
 
     fn editor_size(&self) -> Option<(u32, u32)> {
-        None
+        self.editor.as_ref()?.lock().ok()?.editor_size()
     }
 
-    fn close_editor(&mut self) {}
+    fn close_editor(&mut self) {
+        if let Some(editor) = &self.editor
+            && let Ok(mut instance) = editor.lock()
+        {
+            instance.close_editor();
+        }
+    }
 
     fn save_state(&self) -> Option<Vec<u8>> {
-        self.session.save_state().ok()
+        self.editor
+            .as_ref()
+            .and_then(|editor| editor.lock().ok()?.save_state())
+            .or_else(|| self.session.save_state().ok())
     }
 
     fn load_state(&mut self, data: &[u8]) -> bool {
-        self.session.restore_state(data).is_ok()
+        let worker = self.session.restore_state(data).is_ok();
+        let editor = self.editor.as_ref().is_none_or(|editor| {
+            editor.lock().is_ok_and(|mut instance| instance.load_state(data))
+        });
+        if editor {
+            self.editor_state = data.to_vec();
+        }
+        worker && editor
     }
 
     fn latency(&self) -> u32 {
@@ -334,7 +410,16 @@ impl Plugin for RemotePlugin {
             return false;
         }
         self.values.insert(id, value);
+        if let Some(editor) = &self.editor
+            && let Ok(mut instance) = editor.try_lock()
+        {
+            let _ = instance.set_param(id, value);
+        }
         true
+    }
+
+    fn take_param_events(&mut self) -> Vec<os_host::ParamEvent> {
+        std::mem::take(&mut self.editor_events)
     }
 
     fn stopped(&self) -> Option<u32> {
