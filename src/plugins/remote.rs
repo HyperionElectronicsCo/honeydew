@@ -78,6 +78,10 @@ struct RemotePlugin {
     values: HashMap<u32, f64>,
     input: Vec<f32>,
     output: Vec<f32>,
+    last_good_output: Vec<f32>,
+    last_good_frames: usize,
+    consecutive_underruns: u32,
+    underruns: u64,
     next_output_sequence: u64,
     sample_rate: u32,
     stopped: bool,
@@ -102,6 +106,10 @@ impl RemotePlugin {
             values,
             input: vec![0.0; MAX_AUDIO_SAMPLES],
             output: vec![0.0; MAX_AUDIO_SAMPLES],
+            last_good_output: vec![0.0; MAX_AUDIO_SAMPLES],
+            last_good_frames: 0,
+            consecutive_underruns: 0,
+            underruns: 0,
             next_output_sequence: 0,
             sample_rate,
             stopped: false,
@@ -117,7 +125,9 @@ impl RemotePlugin {
         }
     }
 
-    /// Uses one bounded transport block at a time; late instrument output is silence and late effect output is dry.
+    /// Uses bounded transport blocks and a nonblocking concealment policy for late instrument output.
+    /// One missed block reuses the last good block at reduced gain; consecutive misses fade it down
+    /// before silence. Effects always preserve dry input on a miss. No waiting or allocation occurs here.
     fn process_block(&mut self, left: &mut [f32], right: &mut [f32], effect: bool) {
         let frames = left.len().min(right.len());
         for (left_chunk, right_chunk) in left[..frames]
@@ -165,6 +175,10 @@ impl RemotePlugin {
                     left[frame] = self.output[frame * AUDIO_CHANNELS];
                     right[frame] = self.output[frame * AUDIO_CHANNELS + 1];
                 }
+                self.last_good_output[..frames * AUDIO_CHANNELS]
+                    .copy_from_slice(&self.output[..frames * AUDIO_CHANNELS]);
+                self.last_good_frames = frames;
+                self.consecutive_underruns = 0;
                 rendered = true;
             }
         }
@@ -176,9 +190,19 @@ impl RemotePlugin {
         if rendered {
             return;
         }
+        self.underruns = self.underruns.saturating_add(1);
+        self.consecutive_underruns = self.consecutive_underruns.saturating_add(1);
         if !effect {
-            left.fill(0.0);
-            right.fill(0.0);
+            if self.last_good_frames == frames && self.consecutive_underruns <= 2 {
+                let gain = if self.consecutive_underruns == 1 { 0.75 } else { 0.35 };
+                for frame in 0..frames {
+                    left[frame] = self.last_good_output[frame * AUDIO_CHANNELS] * gain;
+                    right[frame] = self.last_good_output[frame * AUDIO_CHANNELS + 1] * gain;
+                }
+            } else {
+                left.fill(0.0);
+                right.fill(0.0);
+            }
         }
         // Effects retain their dry input whenever the worker result is late or unavailable.
     }
