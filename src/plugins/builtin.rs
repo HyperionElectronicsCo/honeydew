@@ -205,7 +205,13 @@ pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
     // linked built-ins instead of trying to dlopen their obsolete external path on Android.
     find(&plugin.format, &plugin.id).or_else(|| {
         let format = plugin.format.trim().to_ascii_lowercase();
-        if !matches!(format.as_str(), "clap" | "clap-plugin") {
+        // Old projects may retain a stale format id after a plugin bundle was replaced.
+        // Exact bundled display-name matches are safe to recover for CLAP and VST3 alike;
+        // this also routes Citrus back to its linked native editor instead of generic params.
+        if !matches!(
+            format.as_str(),
+            "clap" | "clap-plugin" | "vst3" | "vst3-plugin"
+        ) {
             return None;
         }
         all()
