@@ -19,9 +19,8 @@ pub fn start(
     if descriptor.kind == Kind::Other {
         return Err("unsupported plugin kind".into());
     }
-    // Descriptor format labels can be presented as "CLAP"/"VST3" by scanners.
-    // Built-in lookup and the worker source URI use canonical lowercase format names.
-    let format = descriptor.format.to_ascii_lowercase();
+    // Format::as_str() is the canonical lowercase identity used by built-in lookup and worker URIs.
+    let format = descriptor.format.as_str();
     // Linked plugins have no on-disk path. Send an explicit source marker so the worker
     // resolves them from the APK's linked CLAP entry table instead of trying to stage an empty path.
     let path = if super::builtin::find(&format, &descriptor.id).is_some() {
