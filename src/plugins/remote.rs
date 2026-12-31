@@ -310,7 +310,7 @@ impl Plugin for RemotePlugin {
         self.editor_events.extend(events);
         if let Some(state) = state
             && state != self.editor_state.as_slice()
-            && self.session.restore_state_async(state).is_ok()
+            && self.session.restore_state_async(&state).is_ok()
         {
             self.editor_state = state.to_vec();
         }
