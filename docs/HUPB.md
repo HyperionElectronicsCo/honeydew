@@ -17,10 +17,7 @@ inspection, format hosting, native ABI adaptation and source-based rebuilding.
 
 A generic Android `.so` is not automatically a plugin. HUPB native plugins implement the versioned ABI and are built for `aarch64-linux-android`. Honeydew also builds its existing VST3 host core for Android ARM64 and loads bundles containing Android-built VST3 modules.
 
-The first-stage inspector labels matching files as *candidates*, not as proven loadable plugins.
-Loading arbitrary third-party code in the main audio process is unsafe: the next runtime stage
-must isolate scanning, validate symbols and dependencies, and fail closed on crashes/timeouts.
-Editors are separate: Android does not attach desktop X11/Win32/Cocoa windows. VST3 parameters remain editable through Honeydew's generic rack controls.
+The inspector labels matching files as *candidates*, not as proven loadable plugins. Playback instances are now created in the separate Android `:plugin_worker` process through the AIDL service and bounded shared-memory transport. This is process crash containment, not a security sandbox; up to four plugin worker threads currently share the process. Android scanning still loads candidate modules on an app-process background thread, so scan-time native crashes are not isolated. The worker currently supports stereo main I/O only; sidechain and dynamic/multichannel buses remain unsupported. Editors are separate: Android does not attach desktop X11/Win32/Cocoa windows. VST3/CLAP parameters remain editable through Honeydew's generic rack controls.
 
 ## VST2/VST3 conversion
 
@@ -40,5 +37,4 @@ Desktop VST binaries cannot be converted by renaming or wrapping them. The exper
 HUPB now has a versioned C ABI v1 contract in `include/hupb_plugin.h`, with the
 normative rules in [HUPB_NATIVE_ABI.md](HUPB_NATIVE_ABI.md). It defines plugin discovery,
 instrument/effect metadata, stereo float processing, note events, normalized parameters,
-lifecycle and opaque state. The header is a developer contract only at this stage:
-the Android Rust loader/adapter and experimental VST3 host path are implemented; device playback validation and process isolation remain outstanding.
+lifecycle and opaque state. The header is a developer contract; the Android Rust loader/adapter, experimental VST3 host path and separate playback worker are implemented. Device playback validation, worker recovery, scan-time crash isolation and broader audio-bus support remain outstanding.

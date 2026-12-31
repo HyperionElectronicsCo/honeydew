@@ -410,13 +410,13 @@ pub fn add(rack: &mut Rack, channel_id: i32, uid: &str, index: usize) -> Result<
 fn start_instance(
     file: &FileLib,
     desc: &Descriptor,
-    builtin: bool,
+    _builtin: bool,
     state: Option<&[u8]>,
     rate: u32,
 ) -> Result<SharedPlugin, String> {
     window::catch_x_errors();
     #[cfg(target_os = "android")]
-    if !builtin && matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
+    if !_builtin && matches!(desc.format, Format::Clap | Format::Vst3 | Format::Native) {
         return super::remote::start(desc, state, rate);
     }
     let lib = file.get()?;

@@ -851,6 +851,30 @@ mod tests {
     }
 
     #[test]
+    fn discovers_nested_clap_files_and_skips_non_plugins() {
+        let root = std::env::temp_dir().join(format!(
+            "honeydew-clap-scan-{}-{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let nested = root.join("External/Audio/CLAP");
+        std::fs::create_dir_all(&nested).unwrap();
+        let clap = nested.join("TestSynth.clap");
+        let text = nested.join("readme.txt");
+        let shared_object = nested.join("not-a-plugin.so");
+        std::fs::write(&clap, b"fake clap module").unwrap();
+        std::fs::write(&text, b"not a plugin").unwrap();
+        std::fs::write(&shared_object, b"not a plugin").unwrap();
+
+        let found = discover(std::slice::from_ref(&root));
+        assert_eq!(found.len(), 1, "unexpected scan results: {found:?}");
+        assert_eq!(found[0].path, clap);
+        assert_eq!(found[0].format, Format::Clap);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn copies_nested_vst3_bundle_without_flattening_its_contents() {
         let root = std::env::temp_dir().join(format!(
             "honeydew-plugin-copy-{}-{}",
