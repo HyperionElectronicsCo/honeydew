@@ -289,6 +289,25 @@ impl WorkerSession {
     }
 
     /// Sends a fixed-width parameter update without allocating or waiting for a reply.
+    /// Queues a bounded state restore without waiting for the worker reply.
+    ///
+    /// Used by a main-process linked editor whose audio instance remains isolated in
+    /// the worker. The worker applies the state on its control loop; no audio callback waits.
+    pub fn restore_state_async(&self, state: &[u8]) -> Result<(), String> {
+        if state.len() > MAX_CONTROL_BYTES {
+            return Err(format!("plugin state exceeds {MAX_CONTROL_BYTES} bytes"));
+        }
+        let request_id = self.request_id.fetch_add(1, Ordering::Relaxed);
+        let frame = ControlFrame::new(
+            Opcode::RestoreState,
+            request_id,
+            self.next_sequence,
+            state.to_vec(),
+        )
+        .map_err(|error| format!("build worker state update: {error}"))?;
+        self.send(&frame)
+    }
+
     pub fn set_parameter(&mut self, id: u32, value: f64) -> bool {
         self.flush_process_notifications();
         let Ok(payload) = (ParameterCommand { id, value }).encode() else {
