@@ -19,12 +19,15 @@ pub fn start(
     if descriptor.kind == Kind::Other {
         return Err("unsupported plugin kind".into());
     }
+    // Descriptor format labels can be presented as "CLAP"/"VST3" by scanners.
+    // Built-in lookup and the worker source URI use canonical lowercase format names.
+    let format = descriptor.format.to_ascii_lowercase();
     // Linked plugins have no on-disk path. Send an explicit source marker so the worker
     // resolves them from the APK's linked CLAP entry table instead of trying to stage an empty path.
-    let path = if super::builtin::find(descriptor.format.as_str(), &descriptor.id).is_some() {
+    let path = if super::builtin::find(&format, &descriptor.id).is_some() {
         format!(
             "honeydew-builtin://{}/{}",
-            descriptor.format.as_str(),
+            format,
             descriptor.id
         )
     } else {
@@ -55,7 +58,7 @@ pub fn start(
     // Linked Lemon plugins expose their real custom editor through os-plugkit's embedded
     // surface. Keep a UI-only instance in the app process; audio and DSP remain in the
     // isolated worker. External Android CLAP/VST3 binaries still use their worker-only path.
-    let editor = super::builtin::find(descriptor.format.as_str(), &descriptor.id)
+    let editor = super::builtin::find(&format, &descriptor.id)
         .and_then(|builtin| builtin.lib.clone().create(&builtin.desc.id).ok());
     if let Some(editor) = &editor
         && let Ok(mut instance) = editor.lock()
