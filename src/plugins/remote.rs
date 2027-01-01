@@ -19,29 +19,32 @@ pub fn start(
     if descriptor.kind == Kind::Other {
         return Err("unsupported plugin kind".into());
     }
-    // Format::as_str() is the canonical lowercase identity used by built-in lookup and worker URIs.
-    let format = descriptor.format.as_str();
-    // Linked plugins have no on-disk path. Send an explicit source marker so the worker
-    // resolves them from the APK's linked CLAP entry table instead of trying to stage an empty path.
-    let path = if super::builtin::find(&format, &descriptor.id).is_some() {
-        format!(
-            "honeydew-builtin://{}/{}",
-            format,
-            descriptor.id
+    // Resolve legacy names/IDs before starting the worker. The linked table contains CLAP
+    // entries, even when a saved module refers to the plugin by its VST3 class ID.
+    let builtin = super::builtin::for_descriptor(
+        descriptor.format.as_str(),
+        &descriptor.id,
+        &descriptor.name,
+    );
+    let (path, worker_id, worker_format) = if let Some(builtin) = builtin {
+        let id = builtin.desc.id.as_str();
+        (
+            format!("honeydew-builtin://clap/{id}"),
+            id,
+            "clap",
         )
     } else {
         let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
-        staged_path
-            .to_str()
-            .ok_or_else(|| "staged plugin path is not valid UTF-8".to_string())?
-            .to_owned()
+        (
+            staged_path
+                .to_str()
+                .ok_or_else(|| "staged plugin path is not valid UTF-8".to_string())?
+                .to_owned(),
+            descriptor.id.as_str(),
+            descriptor.format.as_str(),
+        )
     };
-    let session = WorkerSession::start(
-        &path,
-        &descriptor.id,
-        descriptor.format.as_str(),
-        sample_rate,
-    )?;
+    let session = WorkerSession::start(&path, worker_id, worker_format, sample_rate)?;
     let metadata = session
         .metadata()
         .cloned()
