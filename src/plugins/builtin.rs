@@ -198,16 +198,10 @@ pub fn find(format: &str, id: &str) -> Option<&'static Builtin> {
     all().iter().find(|b| b.is(format, id))
 }
 
-/// The built-in plugin a module's `plugin` is, if any.
-pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
-    // Prefer the stable saved CLAP id. Older/imported song files can have a stale id or
-    // format alias while retaining the built-in's exact display name; recover those as
-    // linked built-ins instead of trying to dlopen their obsolete external path on Android.
-    find(&plugin.format, &plugin.id).or_else(|| {
-        let format = plugin.format.trim().to_ascii_lowercase();
-        // Old projects may retain a stale format id after a plugin bundle was replaced.
-        // Exact bundled display-name matches are safe to recover for CLAP and VST3 alike;
-        // this also routes Citrus back to its linked native editor instead of generic params.
+/// The built-in plugin named by a descriptor, including a legacy format alias or stale id.
+pub fn for_descriptor(format: &str, id: &str, name: &str) -> Option<&'static Builtin> {
+    find(format, id).or_else(|| {
+        let format = format.trim().to_ascii_lowercase();
         if !matches!(
             format.as_str(),
             "clap" | "clap-plugin" | "vst3" | "vst3-plugin"
@@ -216,8 +210,14 @@ pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
         }
         all()
             .iter()
-            .find(|builtin| builtin.name.eq_ignore_ascii_case(&plugin.name))
+            .find(|builtin| builtin.name.eq_ignore_ascii_case(name))
     })
+}
+
+/// The built-in plugin a module's `plugin` is, if any.
+pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
+    // Keep rack routing and Android worker editor creation on the same identity rules.
+    for_descriptor(&plugin.format, &plugin.id, &plugin.name)
 }
 
 /// The controllers (0.4.9), by CLAP id: they put out a value (MIDI, `os_clap`'s `control_fx`) that their
