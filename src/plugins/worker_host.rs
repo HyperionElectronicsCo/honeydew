@@ -299,13 +299,8 @@ impl WorkerSession {
         }
         // Request id zero marks a one-way editor state update; the worker deliberately
         // sends no response, so repeated knob drags cannot fill the control socket.
-        let frame = ControlFrame::new(
-            Opcode::RestoreState,
-            0,
-            self.next_sequence,
-            state.to_vec(),
-        )
-        .map_err(|error| format!("build worker state update: {error}"))?;
+        let frame = ControlFrame::new(Opcode::RestoreState, 0, self.next_sequence, state.to_vec())
+            .map_err(|error| format!("build worker state update: {error}"))?;
         self.send(&frame)
     }
 

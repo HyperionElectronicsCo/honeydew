@@ -1136,7 +1136,8 @@ fn engine_instance(
         let live_state = (host.live.get(&key)).and_then(|h| h.plugin.lock().ok()?.save_state());
         let state = live_state.as_deref().unwrap_or(&plugin_ref.state);
         let entry = host.find(plugin_ref)?;
-        let plugin = start_instance(&entry.file, &entry.desc, entry.builtin, Some(state), rate).ok()?;
+        let plugin =
+            start_instance(&entry.file, &entry.desc, entry.builtin, Some(state), rate).ok()?;
         let (ids, _, values) = param_list(&plugin);
         let shared = Arc::new(ParamShared::new(&values));
         if let Ok(mut p) = plugin.lock() {

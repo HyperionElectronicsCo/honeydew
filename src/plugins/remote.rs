@@ -28,11 +28,7 @@ pub fn start(
     );
     let (path, worker_id, worker_format) = if let Some(builtin) = builtin {
         let id = builtin.desc.id.as_str();
-        (
-            format!("honeydew-builtin://clap/{id}"),
-            id,
-            "clap",
-        )
+        (format!("honeydew-builtin://clap/{id}"), id, "clap")
     } else {
         let staged_path = super::scan::stage_android_plugin(&descriptor.path, descriptor.format)?;
         (
@@ -60,8 +56,12 @@ pub fn start(
     // Linked Lemon plugins expose their real custom editor through os-plugkit's embedded
     // surface. Keep a UI-only instance in the app process; audio and DSP remain in the
     // isolated worker. External Android CLAP/VST3 binaries still use their worker-only path.
-    let editor = super::builtin::for_descriptor(&format, &descriptor.id, &descriptor.name)
-        .and_then(|builtin| builtin.lib.clone().create(&builtin.desc.id).ok());
+    let editor = super::builtin::for_descriptor(
+        descriptor.format.as_str(),
+        &descriptor.id,
+        &descriptor.name,
+    )
+    .and_then(|builtin| builtin.lib.clone().create(&builtin.desc.id).ok());
     if let Some(editor) = &editor
         && let Ok(mut instance) = editor.lock()
     {
@@ -224,7 +224,11 @@ impl RemotePlugin {
         self.consecutive_underruns = self.consecutive_underruns.saturating_add(1);
         if !effect {
             if self.last_good_frames == frames && self.consecutive_underruns <= 2 {
-                let gain = if self.consecutive_underruns == 1 { 0.75 } else { 0.35 };
+                let gain = if self.consecutive_underruns == 1 {
+                    0.75
+                } else {
+                    0.35
+                };
                 for frame in 0..frames {
                     left[frame] = self.last_good_output[frame * AUDIO_CHANNELS] * gain;
                     right[frame] = self.last_good_output[frame * AUDIO_CHANNELS + 1] * gain;
@@ -322,15 +326,15 @@ impl Plugin for RemotePlugin {
     }
 
     fn has_editor(&self) -> bool {
-        self.editor.as_ref().is_some_and(|editor| {
-            editor.lock().is_ok_and(|instance| instance.has_editor())
-        })
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.lock().is_ok_and(|instance| instance.has_editor()))
     }
 
     fn editor_open(&self) -> bool {
-        self.editor.as_ref().is_some_and(|editor| {
-            editor.lock().is_ok_and(|instance| instance.editor_open())
-        })
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.lock().is_ok_and(|instance| instance.editor_open()))
     }
 
     fn open_editor(&mut self, parent: *mut c_void, scale: f32) -> Result<(u32, u32), String> {
@@ -365,7 +369,9 @@ impl Plugin for RemotePlugin {
     fn load_state(&mut self, data: &[u8]) -> bool {
         let worker = self.session.restore_state(data).is_ok();
         let editor = self.editor.as_ref().is_none_or(|editor| {
-            editor.lock().is_ok_and(|mut instance| instance.load_state(data))
+            editor
+                .lock()
+                .is_ok_and(|mut instance| instance.load_state(data))
         });
         if editor {
             self.editor_state = data.to_vec();
